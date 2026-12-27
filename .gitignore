@@ -1,0 +1,14 @@
+node_modules/
+dist/
+Roundcut/
+*.log
+src-tauri/gen/
+src-tauri/target/
+*.mp4
+*.mkv
+
+# Personal OBS profile and machine-specific toolchain
+/Valorant_1080p60/
+/env.ps1
+.env
+.env.*
