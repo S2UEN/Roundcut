@@ -2,7 +2,7 @@ import {useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {convertFileSrc,invoke,isTauri} from '@tauri-apps/api/core'
 import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown,Timer} from 'lucide-react'
-import {csv,xml,ranges,type Mark} from './review'
+import {csv,xml,ranges,reviewTime,type Mark} from './review'
 import {Analysis,automatic,mergeDetections,type Detection} from './Analysis'
 import './style.css'
 import {Library} from './Library'
@@ -103,6 +103,17 @@ function Review({vod}:{vod:Vod}){
   const pos=Math.min(d,Math.max(0,value));time(pos)
   if(video.current&&d)video.current.currentTime=pos
  }
+ function markerProps(m:Mark){
+  const preview=reviewTime(m)
+  const hint=preview<m.time?' · Preview from '+clock(preview)+' · Shift-click for exact time':''
+  return {
+   title:m.kind+' '+clock(m.time)+hint,
+   onClick:(e:React.MouseEvent<HTMLButtonElement>)=>{
+    choose(m.id)
+    seek(e.shiftKey?m.time:preview)
+   }
+  }
+ }
  function toggle(){
   if(!d)return
   if(video.current){if(playing)video.current.pause();else void video.current.play().catch(()=>msg('Playback unavailable. Check your MP4.'))}
@@ -158,7 +169,7 @@ function Review({vod}:{vod:Vod}){
  <div className="ticks">{Array.from({length:7},(_,i)=><span key={i}>{clock(i*d/6)}</span>)}</div>
  <div className="rail">{cuts.map(c=><i key={c.start} style={{left:c.start/d*100+'%',width:(c.end-c.start)/d*100+'%'}}/>)}
  <input aria-label="Seek" type="range" min="0" step="0.01" max={d} value={t} onChange={e=>seek(+e.target.value)}/>
- {d>0&&visible.map(m=><button key={m.id} title={m.kind+' '+clock(m.time)} style={{left:m.time/d*100+'%',background:colors[m.kind]}} onClick={()=>{seek(m.time);choose(m.id)}}/>)}</div></div>
+ {d>0&&visible.map(m=><button key={m.id} {...markerProps(m)} style={{left:m.time/d*100+'%',background:colors[m.kind]}}/>)}</div></div>
  <div className="tools">{Object.keys(colors).slice(0,4).map(k=><button disabled={!d} key={k} onClick={()=>add(k)}><i style={{background:colors[k]}}/>{k}<kbd>{k[0]}</kbd></button>)}
  <select disabled={!d} value="" aria-label="More markers" onChange={e=>add(e.target.value)}><option disabled value="">+ More</option>{Object.keys(colors).slice(4).map(k=><option key={k}>{k}</option>)}</select></div>
  </section>
@@ -166,7 +177,7 @@ function Review({vod}:{vod:Vod}){
  {!demo&&<Analysis path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
  <div className="row top"><strong>Markers <span>{visible.length}</span></strong><div className="grow"/><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>
  <div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
- <button className="jump" title="Jump to event" onClick={()=>{choose(m.id);seek(m.time)}}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b>{m.kind}{automatic(m)&&<small>Auto</small>}</button>
+ <button className="jump" {...markerProps(m)}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b>{m.kind}{automatic(m)&&<small>Auto</small>}</button>
  <button className={m.favorite?'star':''} title="Toggle favorite" onClick={()=>change(m,{favorite:!m.favorite})}><Star fill={m.favorite?'currentColor':'none'}/></button></div>)}
  {!visible.length&&<p>No markers here yet.</p>}</div>
  {current&&<div className="row edit">

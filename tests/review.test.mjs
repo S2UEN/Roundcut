@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ranges, csv, xml } from '../src/review.ts'
+import { ranges, csv, xml, reviewTime } from '../src/review.ts'
 
 const mark = (time, favorite = true) => ({ id: String(time), time, kind: 'Kill', note: '', favorite })
 
@@ -32,4 +32,13 @@ test('writes linked frame-accurate video and two audio tracks with one URL', () 
 test('rejects empty timelines and missing drive paths', () => {
   assert.throws(() => xml([], 10, 'M:/VOD/a.mp4'), /favorite/)
   assert.throws(() => xml([mark(1)], 10, 'a.mp4'), /local Windows drive/)
+})
+
+test('preview leads into kills and deaths without shifting source timestamps', () => {
+  const kill = mark(209.8)
+  assert.equal(reviewTime(kill), 206.8)
+  assert.equal(kill.time, 209.8)
+  assert.equal(reviewTime({ kind: 'Death', time: 65 }), 62)
+  assert.equal(reviewTime(mark(1.2)), 0)
+  assert.equal(reviewTime({ kind: 'Round', time: 65 }), 65)
 })

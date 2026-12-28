@@ -83,3 +83,9 @@ export function xml(marks: Mark[], duration: number, path: string): string {
     '<audio><numOutputChannels>2</numOutputChannels><format>' + audio + '</format>' +
     track(1) + track(2) + '</audio></media></sequence></xmeml>\n'
 }
+
+// Only change the playback position. Exports and edits use the event time.
+export function reviewTime(mark: Pick<Mark, 'kind' | 'time'>): number {
+  const lead = mark.kind === 'Kill' || mark.kind === 'Death' ? 3 : 0
+  return Math.max(0, mark.time - lead)
+}
