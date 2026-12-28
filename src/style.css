@@ -97,3 +97,18 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 @media(max-height:740px){.libheading{height:76px}.studio header{height:60px}.viewer{height:calc(100vh - 310px)}}
 @media(max-width:1100px){.shell{grid-template-columns:185px minmax(0,1fr)}.shell nav{padding-inline:10px}}
 .rings{top:50%;left:50%;transform:translate(-50%,-50%);height:min(85%,356px);width:auto;aspect-ratio:1;pointer-events:none}nav .shortcut{background:none;border-color:transparent}nav .shortcut:hover{background:#192331}
+.analysis{display:flex;align-items:center;gap:6px;padding:14px;background:linear-gradient(110deg,#182d3f,#15212e);border-bottom:1px solid #2b4357}
+.analysis>div{flex:1;display:grid;gap:4px}
+.analysis b{font-size:13px;font-weight:600}
+.analysis small{color:#aac7db;font-size:11px}
+.analysis progress{accent-color:var(--ice);width:94%;height:7px}
+.analysis button{gap:6px;color:var(--ice);font-size:13px;padding:8px 9px;background:#203c51;border-color:#375b76}
+.analysis button:hover{background:#2c506a;color:white}
+.analysis~.list .jump{gap:10px}
+.jump small{color:var(--ice);font-size:10px;border:1px solid #355773;border-radius:4px;padding:1px 4px;letter-spacing:.3px;text-transform:uppercase}
+.analysis~.edit{flex-wrap:wrap;gap:7px}
+.correction{display:flex;width:100%;align-items:center;gap:10px}
+.correction select{flex:1;font-size:13px;padding:6px 8px}
+.correction button{font-size:12px}
+.info{overflow-wrap:anywhere}
+@media(max-height:740px){.analysis,.analysis~.edit{padding:8px 12px}.analysis~.top{padding-block:6px}}

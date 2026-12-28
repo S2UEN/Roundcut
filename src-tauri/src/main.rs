@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
 
+mod detect;
+mod analysis;
+
 use std::{
     fs::{self, Metadata, OpenOptions},
     io::{self, Write},
@@ -126,7 +129,7 @@ fn save_export(name: String, content: String) -> Result<String, String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_vods, save_export])
+        .invoke_handler(tauri::generate_handler![list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis])
         .run(tauri::generate_context!())
         .expect("Could not start Roundcut");
 }

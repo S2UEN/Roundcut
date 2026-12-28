@@ -1,8 +1,9 @@
 import {useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {convertFileSrc,invoke,isTauri} from '@tauri-apps/api/core'
-import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown} from 'lucide-react'
+import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown,Timer} from 'lucide-react'
 import {csv,xml,ranges,type Mark} from './review'
+import {Analysis,automatic,mergeDetections,type Detection} from './Analysis'
 import './style.css'
 import {Library} from './Library'
 
@@ -56,14 +57,46 @@ function App(){
 }
 function Review({vod}:{vod:Vod}){
  const demo=!vod.path, video=useRef<HTMLVideoElement>(null),key='review:'+vod.path+':'+vod.modified
- const [marks,set]=useState<Mark[]>(()=>{if(demo)return examples;const stored:Mark[]=JSON.parse(localStorage.getItem(key)??'[]');return stored.sort((a,b)=>a.time-b.time)})
+ const [marks,set]=useState<Mark[]>(()=>{
+  if(demo)return examples
+  const stored:Mark[]=JSON.parse(localStorage.getItem(key)??'[]')
+  return stored.filter(m=>m&&typeof m.id==='string'&&Number.isFinite(m.time)).sort((a,b)=>a.time-b.time)
+ })
+ const [analysis,saveAnalysis]=useState<{complete:boolean,dismissed:Pick<Mark,'kind'|'time'>[]}>(()=>{
+  if(!demo){
+   const saved=localStorage.getItem('analysis:'+key)
+   if(saved)return JSON.parse(saved)
+  }
+  return {complete:marks.some(automatic),dismissed:[]}
+ })
  const [t,time]=useState(demo?132:0),[d,duration]=useState(demo?240:0),[playing,play]=useState(false),[mute,muteSet]=useState(false)
  const [filter,by]=useState('All'),[status,msg]=useState(''),[speed,rate]=useState(1),[chosen,choose]=useState(demo?'7':'')
  const cuts=ranges(marks,d), current=marks.find(m=>m.id===chosen)
- const visible=marks.filter(m=>filter==='All'||(filter==='Stars'?m.favorite:m.kind===filter))
- function update(next:Mark[]){
-  set([...next].sort((a,b)=>a.time-b.time));msg('')
-  if(!demo)try{localStorage.setItem(key,JSON.stringify(next))}catch{msg('Storage full. Export a CSV before leaving.')}
+ const visible=marks.filter(m=>filter==='All'||(filter==='Stars'?m.favorite:filter==='Auto'?automatic(m):m.kind===filter))
+ function update(next:Mark[],metadata=analysis,notice=''){
+  set([...next].sort((a,b)=>a.time-b.time));msg(notice)
+  saveAnalysis(metadata)
+  if(!demo)try{
+   localStorage.setItem(key,JSON.stringify(next))
+   if(metadata!==analysis)localStorage.setItem('analysis:'+key,JSON.stringify(metadata))
+  }catch{msg('Local save failed. Export a CSV before leaving.')}
+ }
+ function applyHits(hits:Detection[]){
+  const merged=mergeDetections(marks,hits,analysis.dismissed)
+  if(!merged.some(m=>m.id===chosen))choose('')
+  by('All')
+  update(merged,{...analysis,complete:true},hits.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
+ }
+ function correct(m:Mark,patch?:Partial<Mark>){
+  const metadata=automatic(m)?{...analysis,dismissed:[...analysis.dismissed,{kind:m.kind,time:m.time}]}:analysis
+  const kept=marks.filter(item=>item!==m)
+  if(patch){
+   // Timing or type changes turn a suggestion into a protected manual marker.
+   const revised={...m,...patch,id:crypto.randomUUID()}
+   kept.push(revised)
+   choose(revised.id);by('All')
+  }else choose('')
+  update(kept,metadata)
  }
  function change(m:Mark,patch:Partial<Mark>){update(marks.map(item=>item.id===m.id?{...item,...patch}:item))}
  function seek(value:number){
@@ -129,15 +162,22 @@ function Review({vod}:{vod:Vod}){
  <div className="tools">{Object.keys(colors).slice(0,4).map(k=><button disabled={!d} key={k} onClick={()=>add(k)}><i style={{background:colors[k]}}/>{k}<kbd>{k[0]}</kbd></button>)}
  <select disabled={!d} value="" aria-label="More markers" onChange={e=>add(e.target.value)}><option disabled value="">+ More</option>{Object.keys(colors).slice(4).map(k=><option key={k}>{k}</option>)}</select></div>
  </section>
- <aside><div className="row top"><strong>Markers <span>{visible.length}</span></strong><div className="grow"/><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>
+ <aside>
+ {!demo&&<Analysis path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
+ <div className="row top"><strong>Markers <span>{visible.length}</span></strong><div className="grow"/><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>
  <div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
- <button className="jump" title="Jump to event" onClick={()=>{choose(m.id);seek(m.time)}}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b>{m.kind}</button>
+ <button className="jump" title="Jump to event" onClick={()=>{choose(m.id);seek(m.time)}}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b>{m.kind}{automatic(m)&&<small>Auto</small>}</button>
  <button className={m.favorite?'star':''} title="Toggle favorite" onClick={()=>change(m,{favorite:!m.favorite})}><Star fill={m.favorite?'currentColor':'none'}/></button></div>)}
  {!visible.length&&<p>No markers here yet.</p>}</div>
- {current&&<div className="row edit"><input aria-label="Marker note" placeholder={'Note for '+clock(current.time)} value={current.note} onChange={e=>change(current,{note:e.target.value})}/><button title="Delete selected marker" onClick={()=>{update(marks.filter(m=>m!==current));choose('')}}><Trash2/></button></div>}
+ {current&&<div className="row edit">
+ {!demo&&<div className="correction">
+ <select aria-label="Selected marker type" value={current.kind} onChange={e=>correct(current,{kind:e.target.value})}>{Object.keys(colors).map(k=><option key={k}>{k}</option>)}</select>
+ <button disabled={!d} title="Move marker to current playback position" onClick={()=>correct(current,{time:video.current?.currentTime??t})}><Timer/>Set time</button>
+ </div>}
+ <input aria-label="Marker note" placeholder={'Note for '+clock(current.time)} value={current.note} onChange={e=>change(current,{note:e.target.value})}/><button title="Delete selected marker" onClick={()=>correct(current)}><Trash2/></button></div>}
  <footer><strong>{cuts.length} clips · {clock(cuts.reduce((a,c)=>a+c.end-c.start,0))}</strong>
  <p>Star a marker to keep 8s before and 4s after. Overlapping clips merge.</p>
  <div className="row"><button className="primary" disabled={!cuts.length||demo} title={demo?'Requires a recording':'Experimental • 1080p60 stereo'} onClick={()=>save('xml')}><Download/>Resolve XML</button><button disabled={!marks.length} onClick={()=>save('csv')}>CSV</button></div></footer></aside>
- <div className="info" role="status">{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Manual review • Markers saved locally • XML assumes 1080p60 stereo')}</div></div>
+ <div className="info" role="status">{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Markers saved locally • Review automatic detections before export • XML assumes 1080p60 stereo')}</div></div>
 }
 createRoot(document.getElementById('root')!).render(<App/>)
