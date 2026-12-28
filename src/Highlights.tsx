@@ -1,3 +1,4 @@
+import {exportPath} from './Setup'
 import {useState} from 'react'
 import {Channel,invoke} from '@tauri-apps/api/core'
 import {Clapperboard,Download,Play,Scissors,Star,Trash2,X} from 'lucide-react'
@@ -32,8 +33,8 @@ export function Details({clip,save,close,collections}:{clip:Clip,save:(c:Clip)=>
  </form></div>
 }
 
-type Props={clips:Clip[],update:(clips:Clip[])=>void,open:(clip:Clip)=>void,available:(c:Clip)=>boolean,lock:(v:boolean)=>void}
-export function Highlights({clips,update,open,available,lock}:Props){
+type Props={folder:string,needsTools:boolean,openSetup:()=>void,clips:Clip[],update:(clips:Clip[])=>void,open:(clip:Clip)=>void,available:(c:Clip)=>boolean,lock:(v:boolean)=>void}
+export function Highlights({folder,needsTools,openSetup,clips,update,open,available,lock}:Props){
  const [ids,pick]=useState<string[]>([]), [query,search]=useState(''),[group,filter]=useState(''),[rating,minimum]=useState(0)
  const [mode,choose]=useState('precise'),[status,report]=useState(''),[progress,tick]=useState<number|null>(null)
  const [remove,confirm]=useState(''),[weapon,arm]=useState(''),[kind,type]=useState('')
@@ -42,6 +43,7 @@ export function Highlights({clips,update,open,available,lock}:Props){
  const selected=ids.map(id=>clips.find(c=>c.id===id)).filter((c):c is Clip=>!!c)
  const options=(k:'weapon'|'kind'|'collection')=>[...new Set(clips.map(c=>c[k]).filter(Boolean))].sort().map(v=><option key={v}>{v}</option>)
  async function run(){
+  if(mode!=='xml'&&needsTools){openSetup();return}
   lock(true);tick(0);report('')
   try{
    if(selected.some(c=>!available(c)))throw Error('A recording has changed or is offline. Refresh your library.')
@@ -69,8 +71,8 @@ export function Highlights({clips,update,open,available,lock}:Props){
  <button disabled={busy} onClick={()=>pick(ids.length?[]:visible.filter(available).map(c=>c.id))}>{ids.length?'Clear':'Select all'}</button>
  <b>{ids.length} selected · {selected.reduce((s,c)=>s+c.end-c.start,0).toFixed(1)}s</b><div className="grow"/>
  <select aria-label="Export mode" disabled={busy} value={mode} onChange={e=>choose(e.target.value)}><option value="precise">Precise MP4</option><option value="fast">Fast MP4</option><option value="xml">Resolve XML</option></select>
- <button className="primary" onClick={run} disabled={busy||!ids.length}><Download/>{busy?progress+'%':'Export selected'}</button></div>
- <p>{mode==='xml'?'One 1080p60 stereo timeline (.fcpxml) in selection order. Keep your originals in place.':mode==='fast'?'Copies streams without re-encoding. Start times depend on keyframes.':'Re-encodes each selection with H.264 for precise cuts.'} · M:\VOD\Roundcut Exports</p>
+ <button className="primary" onClick={run} disabled={busy||!ids.length}><Download/>{busy?progress+'%':needsTools&&mode!=='xml'?'Set up FFmpeg':'Export selected'}</button></div>
+ <p>{mode==='xml'?'One 1080p60 stereo timeline (.fcpxml) in selection order. Keep your originals in place.':mode==='fast'?'Copies streams without re-encoding. Start times depend on keyframes.':'Re-encodes each selection with H.264 for precise cuts.'} · {folder?exportPath(folder):"Choose a recording folder"}</p>
  {status&&<div className="notice" role="status">{status}</div>}</div>
  {!visible.length&&<p>No clips match these filters.</p>}
  {visible.map(c=><div className="cliprow" key={c.id}>

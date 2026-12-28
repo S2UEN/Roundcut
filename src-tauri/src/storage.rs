@@ -22,7 +22,7 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn open() -> Result<Connection, String> {
+pub(crate) fn open() -> Result<Connection, String> {
     let local = env::var_os("LOCALAPPDATA")
         .ok_or_else(|| "LOCALAPPDATA is unavailable. Cannot open the Roundcut library.".to_owned())?;
     let dir = PathBuf::from(local).join("local.roundcut.desktop");

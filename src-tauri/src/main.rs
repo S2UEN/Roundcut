@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod storage;
+mod library;
+mod tools;
 mod export;
 mod detect;
 mod analysis;
@@ -12,7 +14,6 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-const LIBRARY: &str = r"M:\VOD";
 const EXPORT_DIR: &str = "Roundcut Exports";
 
 #[derive(serde::Serialize)]
@@ -118,15 +119,33 @@ fn export(root: &Path, name: &str, content: &str) -> io::Result<PathBuf> {
 }
 
 #[tauri::command]
-fn list_vods() -> Result<Vec<Vod>, String> {
-    scan(Path::new(LIBRARY)).map_err(|err| format!("Could not read {LIBRARY}. {err}"))
+fn list_vods(app: tauri::AppHandle) -> Result<Vec<Vod>, String> {
+    use tauri::Manager;
+    let root = library::root()?;
+    let videos = scan(&root).map_err(|err| format!("Could not read {}. {err}", root.display()))?;
+    // Never grant an entire folder (or a glob supplied by the renderer).
+    let scope = app.asset_protocol_scope();
+    for video in &videos {
+        scope.allow_file(&video.path).map_err(|err| err.to_string())?;
+    }
+    Ok(videos)
 }
 
 #[tauri::command]
 fn save_export(name: String, content: String) -> Result<String, String> {
-    export(Path::new(LIBRARY), &name, &content)
+    export(&library::root()?, &name, &content)
         .map(|path| path.display().to_string())
         .map_err(|err| format!("Could not save {name}. {err}"))
+}
+
+#[tauri::command]
+fn open_ffmpeg_download() -> Result<(), String> {
+    let windows = std::env::var_os("SystemRoot").ok_or("Windows folder unavailable.")?;
+    std::process::Command::new(PathBuf::from(windows).join("explorer.exe"))
+        .arg("https://www.gyan.dev/ffmpeg/builds/")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the FFmpeg download page. {e}"))
 }
 
 #[tauri::command]
@@ -137,6 +156,7 @@ async fn player_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Resul
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
+            library::library_path, library::choose_library, open_ffmpeg_download, tools::tools_status, tools::use_tools, tools::choose_tools,
             storage::load_state, storage::save_state, storage::migrate_state, storage::all_state, export::export_clips])
         .run(tauri::generate_context!())
         .expect("Could not start Roundcut");

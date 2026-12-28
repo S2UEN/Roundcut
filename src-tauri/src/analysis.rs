@@ -51,10 +51,10 @@ pub(crate) async fn analyze_vod(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
-        let list = crate::scan(Path::new(crate::LIBRARY)).map_err(|e| e.to_string())?;
+        let list = crate::scan(&crate::library::root()?).map_err(|e| e.to_string())?;
         let vod = list.into_iter().find(|v| v.path == path)
             .ok_or("Recording unavailable. Refresh the library.")?;
-        let tools = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("tools");
+        let tools = crate::tools::directory()?;
         analyze(&tools, &PathBuf::from(vod.path), |n| {
             !cancelled.load(Ordering::Relaxed) && on_progress.send(n).is_ok()
         }, &cancelled)

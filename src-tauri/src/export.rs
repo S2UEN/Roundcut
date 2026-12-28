@@ -27,8 +27,8 @@ pub async fn export_clips(
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = EXPORT_LOCK.try_lock().map_err(|_| "An export is already running.")?;
-        let tools = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("tools");
-        let folder = Path::new(super::LIBRARY).join(super::EXPORT_DIR);
+        let tools = crate::tools::directory()?;
+        let folder = crate::library::root()?.join(super::EXPORT_DIR);
         run(&tools, &folder, &clips, precise, |pct| {
             let _ = on_progress.send(pct);
         })
@@ -165,7 +165,10 @@ fn run(
         return Err("Choose 1–128 highlights per export.".into());
     }
     progress(0);
-    let library = super::scan(Path::new(super::LIBRARY)).map_err(|e| e.to_string())?;
+    // Capture one root for both input validation and output, even if the user
+    // picks another folder during a long-running export.
+    let root = folder.parent().ok_or("Missing recording folder.")?;
+    let library = super::scan(root).map_err(|e| e.to_string())?;
     let mut durations = HashMap::new();
     let mut total = 0.0;
     for (index, clip) in clips.iter().enumerate() {
@@ -235,9 +238,10 @@ mod tests {
     fn local_vod() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let tools = root.join("Roundcut/tools");
-        let folder = Path::new(super::super::LIBRARY).join(super::super::EXPORT_DIR);
+        let source = std::env::var("ROUNDCUT_VOD").unwrap();
+        let folder = Path::new(&source).parent().unwrap().join(super::super::EXPORT_DIR);
         let clips = [ClipRequest {
-            path: std::env::var("ROUNDCUT_VOD").unwrap(),
+            path: source,
             name: "Sheriff 5K".into(), start:201.0, end:227.2,
         }];
         for precise in [false,true] {

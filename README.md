@@ -1,8 +1,17 @@
-# Roundcut • Windows preview 0.5.0-alpha.1
+# Roundcut • Windows preview 0.5.0-alpha.2
 
 ![Recording library](library.png)
 
 Launch Roundcut.exe in the Roundcut directory. Keep WebView2Loader.dll beside it. The app uses the installed WebView2 runtime. It runs on demand, with no startup service, Riot account, or game connection.
+
+## First run
+
+1. Open **Setup** in the sidebar and click **Choose folder**. Select the local folder where OBS saves your MP4 recordings. Roundcut remembers the selection. Existing users with M:\VOD can continue using it without moving any recordings.
+2. Check **FFmpeg**. If Roundcut already has both tools in its tools directory, no setup is required. Otherwise review detected installations and confirm a trusted one with **Use this folder**. You can also use **Browse for FFmpeg** to choose the folder containing ffmpeg.exe and ffprobe.exe, or its parent if the tools are under bin.
+3. If you need FFmpeg, **Get FFmpeg** opens the [Windows builds page](https://www.gyan.dev/ffmpeg/builds/). Extract the Essentials ZIP, browse to its bin folder and confirm. Roundcut does not install programs or change your system PATH. **Reset tools** removes your custom choice and restores bundled tools if available.
+4. Select **Done**. Playback, manual markers, saved highlights and CSV or Resolve XML export work without FFmpeg. Automatic detection and MP4 export require both tools.
+
+Switching libraries leaves recordings and highlights in place. Highlights from another folder appear offline until you select their original folder again. The app lists direct MP4 files only. Use ordinary local folders, avoiding network shares, symlinks and junctions. Outputs are saved in a **Roundcut Exports** subfolder of your selected library.
 
 ## Multi-kills and player controls
 
@@ -15,10 +24,10 @@ Use F for fullscreen, T for theater mode, M for mute and Escape to leave a viewi
 ## Review
 
 1. With no footage, use the four-minute practice timeline. Practice events are fictional and reset on exit. The CSV export is available for testing. XML requires a real recording.
-2. Finish a full recording in OBS. Use H.264 MP4, 1920 × 1080, 60 fps with one 48 kHz stereo mix. Open Roundcut or click Refresh. Open a file from the grid or list. Search by filename, sort by size or date, or use Favorites for recordings with starred markers. Playback resumes near the last position. Only MP4 files directly inside M:\VOD are listed.
+2. Finish a full recording in OBS. Use H.264 MP4, 1920 × 1080, 60 fps with one 48 kHz stereo mix. Open Roundcut or click Refresh. Open a file from the grid or list. Search by filename, sort by size or date, or use Favorites for recordings with starred markers. Playback resumes near the last position. Only MP4 files directly inside the selected recording folder are listed.
 3. Space toggles playback. Left and right skip five seconds. K marks a kill, D a death, C a clutch and A an ace. Use More for round and match boundaries. Click a kill or death in the timeline or list to seek three seconds before it. Shift-click to jump to the exact timestamp. Other markers use their exact times. The trash button removes the selected marker.
 4. Star the moments to keep. Each star selects eight seconds before and four after, trimmed to the recording and combined with overlapping selections. Gold outlines identify stars. These quick exports use fixed timing independent of Highlights.
-5. CSV saves the full marker list. Resolve XML writes a Final Cut Pro XML 1.9 timeline (.fcpxml) for the stars, with a reference to the original file. Both exports go into M:\VOD\Roundcut Exports. Keep the original media in place.
+5. CSV saves the full marker list. Resolve XML writes a Final Cut Pro XML 1.9 timeline (.fcpxml) for the stars, with a reference to the original file. Both exports go into the Roundcut Exports subfolder. Keep the original media in place.
 6. Import the .fcpxml in Resolve with File → Import → Timeline. Each edit links one picture with one stereo pair (channels 1 and 2). Check for one stereo A1 track, matching cuts and synchronized audio. This assumes zero-based 60 fps footage. A test import in DaVinci Resolve 21.2.2 on Windows confirmed a single stereo track. Existing .xml timelines retain their earlier two-track layout.
 
 ## Save a highlight
@@ -26,7 +35,7 @@ Use F for fullscreen, T for theater mode, M for mute and Escape to leave a viewi
 1. Select an event to suggest a clip from eight seconds before to four seconds after. Change both defaults and the three-second playback lead-in independently in **Clip settings**. Changes apply to future selections.
 2. Hover the timeline to preview the source. Zoom with the wheel, pan with Shift + wheel or the slider, and drag the blue handles. Set the start with I and the end with O. Comma and period pause and step 1/60 second. L loops the range. Select another marker or clear the range to discard an unsaved selection.
 3. Choose **Save clip**, add a name, rating, weapon, type, collection, tags or notes, then **Save highlight**. No video is duplicated. From **Highlights**, reopen a clip to loop and revise it. Changing its boundaries resets the exported and published indicators. Removing a highlight leaves the source and all rendered files in place.
-4. Filter across recordings, select clips in playback order, and choose an export format. Precise MP4 re-encodes H.264 and AAC. Fast MP4 copies the streams and may include extra frames near keyframes. Both use the first video and first audio track and save separate files to M:\VOD\Roundcut Exports. MP4 batches run sequentially with a limit of 128 clips or four hours. Resolve XML creates one timeline that references the original recordings. Published is a manual tracking checkbox.
+4. Filter across recordings, select clips in playback order, and choose an export format. Precise MP4 re-encodes H.264 and AAC. Fast MP4 copies the streams and may include extra frames near keyframes. Both use the first video and first audio track and save separate files to the Roundcut Exports subfolder. MP4 batches run sequentially with a limit of 128 clips or four hours. Resolve XML creates one timeline that references the original recordings. Published is a manual tracking checkbox.
 
 The desktop app stores markers, playback positions, analysis, settings and highlights in %LOCALAPPDATA%\local.roundcut.desktop\roundcut.sqlite. It imports earlier WebView2 data without overwriting existing SQLite rows and leaves the old data intact. Moving, renaming or modifying recordings can break links because each recording is identified by path and modification time. Export a CSV for a readable marker copy. CSV import is unavailable.
 
@@ -49,6 +58,6 @@ cargo test --manifest-path src-tauri/Cargo.toml analysis::tests -- --ignored --n
 cargo test --manifest-path src-tauri/Cargo.toml export::tests::local_vod -- --ignored --nocapture
 ~~~
 
-The export test writes two MP4s under the HDD export directory. To run the real playback check, set ROUNDCUT_MARKERS to a detector JSON file and run node tests/smoke.mjs with ROUNDCUT_VOD set. The browser uses mock desktop commands and local media.
+The export test writes two MP4s in the Roundcut Exports subfolder next to the test recording. To run the real playback check, set ROUNDCUT_MARKERS to a detector JSON file and run node tests/smoke.mjs with ROUNDCUT_VOD set. The browser uses mock desktop commands and local media.
 
 The analysis local_vod test prints a PREDICTIONS= line. Save the JSON array after the equals sign outside Git. Compare it against a manually reviewed CSV containing Seconds and Event columns with node tests/compare.mjs predictions.json reviewed.csv. Matching is one-to-one within one second by event type. Keep private video and marker files out of version control.

@@ -3,6 +3,12 @@ import {preview} from 'vite'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 const server=await preview({preview:{host:'127.0.0.1',port:4179,strictPort:true}})
+const screenshots=process.env.ROUNDCUT_SCREENSHOTS==='1'
+const original=String.raw`M:\VOD`
+const alternate=String.raw`D:\Game clips\TDM #2`
+const detectedTools=String.raw`D:\Programs\FFmpeg\bin`
+const chosenTools=String.raw`E:\Video tools\bin`
+const alphaKey='review:'+original+'\\Alpha.mp4:1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.BROWSER_EXE||String.raw`C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe`})
@@ -34,13 +40,13 @@ try{
  await practice.waitFor({state:'visible'})
  await checkFit([practice],compact)
  await checkFit([practice],desktop)
- await p.screenshot({path:'library.png',animations:'disabled'})
+ if(screenshots)await p.screenshot({path:'library.png',animations:'disabled'})
  await practice.click()
  await p.waitForSelector('.jump')
  const review=[p.locator('.controls'),p.locator('.tools'),p.locator('.tl'),p.getByRole('button',{name:'CSV'})]
  await checkFit(review,compact)
  await checkFit(review,desktop)
- await p.screenshot({path:'preview.png',animations:'disabled'})
+ if(screenshots)await p.screenshot({path:'preview.png',animations:'disabled'})
  assert.equal(await p.locator('.jump').count(),10)
  await p.keyboard.press('k')
  assert.equal(await p.locator('.jump').count(),11)
@@ -67,7 +73,7 @@ try{
  const download=p.waitForEvent('download')
  await p.getByText('CSV',{exact:true}).click()
  assert.match((await download).suggestedFilename(),/\.csv$/)
- await p.addInitScript(()=>{
+ await p.addInitScript(({original,alphaKey,detectedTools})=>{
    window.isTauri=true
    // A ten-second silent WAV lets the video element load real metadata offline.
    const wav=new Uint8Array(80044), data=new DataView(wav.buffer)
@@ -80,6 +86,14 @@ try{
    // Session storage survives reload, independently of legacy WebView state.
    const rows=JSON.parse(sessionStorage.getItem('mock-db')||'{}')
    function commit(){sessionStorage.setItem('mock-db',JSON.stringify(rows))}
+   const library=()=>sessionStorage.getItem('library')??original
+   const toolStatus=()=>{
+     if(!sessionStorage.getItem('without-bundled')){
+       return {source:'bundled',directory:'C:\\Roundcut\\tools',selected:null,detected:[]}
+     }
+     const selected=sessionStorage.getItem('tools')
+     return {source:selected?'selected':'missing',directory:selected,selected,detected:[detectedTools]}
+   }
    let id=0
    window.__TAURI_INTERNALS__={
      convertFileSrc:()=>source,
@@ -96,19 +110,37 @@ try{
          return commit()
        }
        if(cmd==='player_fullscreen'){window.full=args.enabled;return}
-       if(cmd==='export_clips'){window.quick=args;return ['Test.mp4']}
-       if(cmd==='list_vods')return [
-         {name:'Beta.mp4',path:'Beta',size:2000,modified:2},
-         {name:'Alpha.mp4',path:'Alpha',size:4000,modified:1}
-       ]
+       if(cmd==='library_path')return library()
+       if(cmd==='choose_library'){
+         if(window.pickLibrary)sessionStorage.setItem('library',window.pickLibrary)
+         return window.pickLibrary??null
+       }
+       if(cmd==='tools_status')return toolStatus()
+       if(cmd==='open_ffmpeg_download'){window.downloadRequested=true;return}
+       if(cmd==='choose_tools')return window.pickTools??null
+       if(cmd==='use_tools'){
+         if(args.path)sessionStorage.setItem('tools',args.path)
+         else sessionStorage.removeItem('tools')
+         return toolStatus()
+       }
+       const destination=library()+'\\Roundcut Exports\\'
+       if(cmd==='export_clips'){window.quick=args;return [destination+'Test.mp4']}
+       if(cmd==='save_export'){window.exported=args;return destination+args.name}
+       if(cmd==='list_vods'){
+         const vod=(name,size,modified)=>({name,path:library()+'\\'+name,size,modified})
+         // Alpha has the same name and timestamp in both folders, but is a different file.
+         return library()===original
+           ?[vod('Beta.mp4',2000,2),vod('Alpha.mp4',4000,1)]
+           :[vod('Gamma.mp4',3000,3),vod('Alpha.mp4',4000,1)]
+       }
        if(cmd==='analyze_vod'){
          if(!args.jobId||window.pending)throw Error('Invalid scan request')
          const send=callbacks.get(args.onProgress.id)
-         if(args.path==='Beta'&&window.detections){
+         if(args.path===original+'\\Beta.mp4'&&window.detections){
            send({index:0,end:true})
            return window.detections
          }
-         if(args.path!=='Alpha')throw Error('Unexpected recording')
+         if(args.path!==original+'\\Alpha.mp4')throw Error('Unexpected recording')
          return new Promise((resolve,reject)=>{
            window.pending={id:args.jobId,finish(cancel=false){
              window.pending=null
@@ -123,9 +155,9 @@ try{
        throw Error('Unexpected command '+cmd)
      }
    }
-   if(!localStorage.getItem('review:Alpha:1'))localStorage.setItem('review:Alpha:1',
+   if(!localStorage.getItem(alphaKey))localStorage.setItem(alphaKey,
      JSON.stringify([{id:'manual',kind:'Clutch',time:1,note:'Keep',favorite:true}]))
- })
+ },{original,alphaKey,detectedTools})
  await p.reload()
  await p.waitForSelector('.rc-recording')
  assert.equal(await p.locator('.rc-recording').count(),2)
@@ -146,7 +178,7 @@ try{
  const analyze=p.getByRole('button',{name:'Analyze',exact:true})
  const again=p.getByRole('button',{name:'Analyze again'})
  const cancel=p.getByRole('button',{name:'Cancel'})
- const markers=()=>p.evaluate(()=>JSON.parse(JSON.parse(sessionStorage.getItem('mock-db'))['review:Alpha:1']))
+ const markers=()=>p.evaluate(key=>JSON.parse(JSON.parse(sessionStorage.getItem('mock-db'))[key]),alphaKey)
  const initial=await markers()
  await checkFit([...review,analyze],compact)
  await analyze.click()
@@ -161,7 +193,7 @@ try{
  const detected=await markers()
  assert.deepEqual(detected[0],initial[0])
  assert.deepEqual(detected.slice(1).map(m=>[m.kind,m.time,m.id.startsWith('auto-')]),[['Kill',3,true],['Death',8,true]])
- assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('review:Alpha:1'))),initial)
+ assert.deepEqual(await p.evaluate(key=>JSON.parse(localStorage.getItem(key)),alphaKey),initial)
  await p.reload()
  await alpha.click()
  await again.waitFor()
@@ -199,6 +231,84 @@ try{
  await p.getByRole('button',{name:/^Highlights/}).click()
  await p.getByLabel('Select First cut').check()
  assert.ok(await p.getByRole('button',{name:'Export selected'}).isEnabled())
+
+ const setup=p.getByRole('dialog',{name:'Roundcut setup'})
+ async function openSetup(){
+   if(!await setup.isVisible())await p.locator('nav').getByRole('button',{name:/Setup/i}).click()
+   await setup.waitFor()
+ }
+ async function closeSetup(){
+   await setup.getByRole('button',{name:'Close',exact:true}).click()
+   await setup.waitFor({state:'hidden'})
+ }
+ async function pickLibrary(folder){
+   await p.evaluate(path=>{window.pickLibrary=path},folder)
+   await setup.getByRole('button',{name:'Choose folder'}).click()
+   if(folder)await p.locator('.path').filter({hasText:folder}).waitFor()
+ }
+ await openSetup()
+ await pickLibrary(null)
+ assert.equal(await p.locator('.path').innerText(),original)
+ await pickLibrary(alternate)
+ await closeSetup()
+ const offline=p.locator('.cliprow').filter({hasText:'First cut'})
+ assert.match(await offline.innerText(),/offline/i)
+ assert.ok(await offline.getByTitle('Open and preview').isDisabled())
+ assert.ok(await p.getByLabel('Select First cut').isDisabled())
+ assert.ok(await p.getByRole('button',{name:'Export selected'}).isDisabled())
+ assert.ok((await p.locator('.batch').innerText()).includes(alternate+'\\Roundcut Exports'))
+ await p.reload()
+ await p.getByTitle('Gamma.mp4').waitFor()
+ assert.equal(await p.locator('.path').innerText(),alternate)
+ assert.equal(await p.getByTitle('Beta.mp4').count(),0)
+ await alpha.click()
+ await analyze.waitFor()
+ assert.equal(await p.locator('.jump').count(),0,'Markers must stay attached to their original path')
+ await p.locator('.tools button').filter({hasText:'Kill'}).click()
+ await saveHighlight('Alternate cut',/00:00\.00.*00:04\.00/)
+ await p.getByLabel('Select Alternate cut').check()
+ await p.getByLabel('Export mode').selectOption('xml')
+ await p.getByRole('button',{name:'Export selected'}).click()
+ await p.locator('.notice').filter({hasText:alternate+'\\Roundcut Exports'}).waitFor()
+ const exported=await p.evaluate(()=>window.exported)
+ assert.match(exported.content,/file:\/\/\/D:\/Game%20clips\/TDM%20%232\/Alpha\.mp4/)
+ await openSetup()
+ await pickLibrary(original)
+ await closeSetup()
+ assert.ok(await p.getByLabel('Select First cut').isEnabled())
+ assert.ok(await p.getByLabel('Select Alternate cut').isDisabled())
+ assert.deepEqual(await markers(),[initial[0],{...detected[1],note:'Saved'}])
+
+ // A newly extracted build can suggest tools, but needs a user's explicit choice.
+ await p.evaluate(()=>sessionStorage.setItem('without-bundled','1'))
+ await p.reload()
+ await openSetup()
+ const useTools=setup.getByRole('button',{name:'Use this folder'})
+ const browse=setup.getByRole('button',{name:'Browse for FFmpeg'})
+ await setup.filter({hasText:detectedTools}).waitFor()
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('tools')),null)
+ await setup.getByRole('button',{name:'Get FFmpeg'}).click()
+ assert.equal(await p.evaluate(()=>window.downloadRequested),true)
+ await browse.click()
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('tools')),null,'Cancel must leave tool selection alone')
+ await useTools.click()
+ await p.waitForFunction(path=>sessionStorage.getItem('tools')===path,detectedTools)
+ await setup.getByRole('button',{name:'Reset tools'}).click()
+ await setup.getByText('Setup needed').waitFor()
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('tools')),null)
+ await p.evaluate(path=>{window.pickTools=path},chosenTools)
+ await browse.click()
+ await setup.filter({hasText:chosenTools}).waitFor()
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('tools')),null)
+ await useTools.click()
+ await p.waitForFunction(path=>sessionStorage.getItem('tools')===path,chosenTools)
+ await closeSetup()
+ await p.reload()
+ await openSetup()
+ await setup.filter({hasText:chosenTools}).waitFor()
+ await closeSetup()
+ await p.getByTitle('Beta.mp4').waitFor()
+ console.log('Folder selection, offline clips, path-aware XML and FFmpeg setup passed')
  if(process.env.ROUNDCUT_VOD){
    // Local recording and precomputed detector output stay on this computer.
    const events=JSON.parse(await readFile(process.env.ROUNDCUT_MARKERS||'node_modules/.vodtest/actual.json','utf8'))

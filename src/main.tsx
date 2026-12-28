@@ -1,3 +1,5 @@
+import {Setup,type ToolsStatus} from './Setup'
+import {Settings as Gear} from 'lucide-react'
 import {useMemo} from 'react'
 import {chains,type Chain} from './chains'
 import {ChainList} from './ChainList'
@@ -39,10 +41,25 @@ function App(){
   window.addEventListener('roundcut-storage-error',failed)
   return ()=>window.removeEventListener('roundcut-storage-error',failed)
  },[])
+ const [folder,rootFolder]=useState(''),[setup,configureApp]=useState(false)
+ const [tools,setTools]=useState<ToolsStatus|null>(null),[toolError,toolsWarn]=useState('')
+ const needsTools=isTauri()&&!tools?.directory
+ function openSetup(){configureApp(true)}
  async function refresh(){
   setBusy(true)
-  try{setFiles(isTauri()?await invoke<Vod[]>('list_vods'):[]);warn('')}
-  catch(e){warn(String(e))}finally{setBusy(false)}
+  try{
+   if(!isTauri())return
+   const status=invoke<ToolsStatus>('tools_status').then(value=>{
+    setTools(value);toolsWarn('')
+   }).catch(e=>{setTools(null);toolsWarn(String(e))})
+   try{
+    const path=await invoke<string>('library_path')
+    rootFolder(path)
+    setFiles(path?await invoke<Vod[]>('list_vods'):[])
+    warn('')
+   }catch(e){setFiles([]);warn(String(e))}
+   await status
+  }finally{setBusy(false)}
  }
  useEffect(()=>{void refresh()},[])
  useEffect(()=>{
@@ -58,7 +75,7 @@ function App(){
  <label><select disabled={locked} aria-label="Recording" value={vod.path} onChange={e=>{start(null);select(files.find(f=>f.path===e.target.value)??sample)}}>
  {files.map(f=><option key={f.path} value={f.path}>{f.name}</option>)}<option value="">Practice timeline</option></select><ChevronDown size={17}/></label>
  <div className="grow"/>{shortcuts}</header>
- <Review key={vod.path+vod.modified} vod={vod} initial={initial} clips={clips} lock={lock} prefs={prefs} collections={[...new Set(clips.map(c=>c.collection).filter(Boolean))]} saveClip={clip=>update([clip,...clips.filter(c=>c.id!==clip.id)])}/></main>:
+ <Review needsTools={needsTools} openSetup={openSetup} key={vod.path+vod.modified} vod={vod} initial={initial} clips={clips} lock={lock} prefs={prefs} collections={[...new Set(clips.map(c=>c.collection).filter(Boolean))]} saveClip={clip=>update([clip,...clips.filter(c=>c.id!==clip.id)])}/></main>:
  <div className="shell"><nav>{brand}
  <small>WORKSPACE</small>
  <button disabled={locked} aria-current={!high&&!stars} onClick={()=>{page(false);filter(false)}}><Clapperboard/>{'Recordings'}<span>{files.length}</span></button>
@@ -68,19 +85,23 @@ function App(){
  <button disabled={locked} onClick={()=>select(sample)}><CirclePlay/>Practice</button>
  {shortcuts}
  <div className="grow"/>
+ {isTauri()&&<button disabled={locked||busy} aria-label="Setup" onClick={openSetup}><Gear/>Setup{needsTools&&!busy&&<span>!</span>}</button>}
  <div className="disk"><HardDrive size={17}/>Local storage</div>
- <span className="path">M:\VOD</span>
+ <span className="path" title={folder}>{folder||'No folder selected'}</span>
  <span className="size">{(files.reduce((n,f)=>n+f.size,0)/1e9).toFixed(2)} GB of recordings</span>
  </nav>
  <main className="libraryMain"><div className="libheading"><h1>{heading}</h1><div className="grow"/>
  <button disabled={busy||locked} onClick={refresh} title="Refresh recordings"><RefreshCw size={15}/>{busy?'Scanning…':'Refresh'}</button></div>
- {error&&<p role="alert">{error}</p>}
- {high?<Highlights clips={clips} update={update} lock={lock} available={c=>!!source(c)} open={c=>{start(c);select(source(c)!)}}/>:<Library files={files} sample={sample} open={select} favorites={stars}/>}</main></div>}
+ {isTauri()&&!busy&&(error||!folder||needsTools||(!files.length&&!high&&!stars))&&<div className="setup-hint">
+ <p>{error||!folder?'Choose your OBS recording folder to load local MP4s.':!files.length?'No MP4s found. Choose a folder or refresh after recording.':'Set up FFmpeg for automatic detection and MP4 export.'}</p>
+ <button className="primary" disabled={locked} onClick={openSetup}>{error||!folder||!files.length?'Set up recordings':'Set up FFmpeg'}</button></div>}
+ {high?<Highlights key={folder} folder={folder} needsTools={needsTools} openSetup={openSetup} clips={clips} update={update} lock={lock} available={c=>!!source(c)} open={c=>{start(c);select(source(c)!)}}/>:<Library key={folder} files={files} sample={sample} open={select} favorites={stars}/>}</main></div>}
+ {setup&&<Setup folder={folder} count={files.length} error={error} tools={tools} toolError={toolError} refresh={refresh} setTools={v=>{setTools(v);toolsWarn('')}} close={()=>configureApp(false)} reviewing={!!vod}/>}
  {failure&&<div role="alert" className="failure">{failure}</div>}
  {options&&<Options prefs={prefs} close={()=>settings(false)} save={v=>{configure(v);store.set('roundcut:settings',JSON.stringify(v))}}/>}
  {help&&<Shortcuts close={()=>show(false)}/>}</>
 }
-function Review({vod,initial,prefs,saveClip,collections,clips,lock}:{vod:Vod,clips:Clip[],lock:(active:boolean)=>void,initial:Clip|null,prefs:Settings,saveClip:(c:Clip)=>void,collections:string[]}){
+function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,clips,lock}:{needsTools:boolean,openSetup:()=>void,vod:Vod,clips:Clip[],lock:(active:boolean)=>void,initial:Clip|null,prefs:Settings,saveClip:(c:Clip)=>void,collections:string[]}){
  const demo=!vod.path, video=useRef<HTMLVideoElement>(null),key='review:'+vod.path+':'+vod.modified
  const [marks,set]=useState<Mark[]>(()=>{
   if(demo)return examples
@@ -167,6 +188,7 @@ function Review({vod,initial,prefs,saveClip,collections,clips,lock}:{vod:Vod,cli
   store.flush().then(()=>msg('Saved “'+item.name+'” to Highlights.')).catch(e=>msg(String(e)))
  }
  async function exportRange(){
+  if(needsTools){openSetup();return}
   if(!range||demo||progress!==null||!valid(range.start,range.end,d))return
   const name=editing?.name??(group?chainClip(group).name:(current?.kind??'Highlight')+' '+stamp(range.start))
   tick(0);lock(true);msg('')
@@ -328,7 +350,7 @@ function Review({vod,initial,prefs,saveClip,collections,clips,lock}:{vod:Vod,cli
  <span>{range? (range.end-range.start).toFixed(2)+'s':''}</span><div className="grow"/>
  <button title={'Loop range ('+keyLabel('loop')+')'} disabled={!d||!range} aria-pressed={loop} onClick={preview}><Repeat/>Loop</button>
  <button disabled={!range} title="Clear range" onClick={clearRange}><X/></button>
- {!demo&&<button title="Quick export to precise MP4" disabled={!d||!range||progress!==null} onClick={exportRange}><Download/>{progress!==null?progress+'%':'MP4'}</button>}
+ {!demo&&<button title={needsTools?"Set up FFmpeg for MP4 export":"Quick export to precise MP4"} disabled={!d||!range||progress!==null} onClick={exportRange}><Download/>{progress!==null?progress+'%':'MP4'}</button>}
  <button className="primary" disabled={demo||!d||!range||progress!==null} onClick={prepare}><Scissors/>{editing?'Edit clip':'Save clip'}</button>
  </div>
  {draft&&<Details clip={draft} save={commit} collections={collections} close={()=>details(null)}/>}
@@ -336,7 +358,8 @@ function Review({vod,initial,prefs,saveClip,collections,clips,lock}:{vod:Vod,cli
  <select disabled={!d} value="" aria-label="More markers" onChange={e=>add(e.target.value)}><option disabled value="">+ More</option>{Object.keys(colors).slice(4).map(k=><option key={k}>{k}</option>)}</select></div>
  </section>
  <aside>
- {!demo&&<Analysis path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
+ {!demo&&needsTools&&<div className="analysis"><div><b>Automatic detection</b><small>FFmpeg required</small></div><button onClick={openSetup}>Set up FFmpeg</button></div>}
+ {!demo&&!needsTools&&<Analysis path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
  <div className="review-tabs">
  <button aria-pressed={!multi} onClick={()=>showMulti(false)}>Markers <b>{visible.length}</b></button>
  <button aria-pressed={multi} onClick={()=>showMulti(true)}>Multi-kills <b>{groups.length}</b></button></div>
@@ -354,7 +377,7 @@ function Review({vod,initial,prefs,saveClip,collections,clips,lock}:{vod:Vod,cli
  <footer><strong>{cuts.length} favorite clips · {clock(cuts.reduce((a,c)=>a+c.end-c.start,0))}</strong>
  <p>Stars merge overlapping 8s before / 4s after cuts.</p>
  <div className="row"><button className="primary" disabled={!cuts.length||demo} title={demo?'Requires a recording':'FCPXML • 1080p60 stereo'} onClick={()=>save('fcpxml')}><Download/>Resolve XML</button><button disabled={!marks.length} onClick={()=>save('csv')}>CSV</button></div></footer></aside>
- <div className="info" role="status">{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Select a marker or multi-kill to suggest a clip • Drag the handles to trim • MP4 exports directly to your HDD')}</div></div>
+ <div className="info" role="status">{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Select a marker or multi-kill to suggest a clip • Drag the handles to trim • MP4 exports alongside your recordings')}</div></div>
 }
 const root=createRoot(document.getElementById('root')!)
 store.initialize().then(()=>root.render(<App/>)).catch(e=>root.render(<p role="alert">Cannot open your library. {String(e)}</p>))
