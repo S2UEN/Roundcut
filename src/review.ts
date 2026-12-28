@@ -43,22 +43,40 @@ const frame = (time: number) => Math.round(time * 60)
 export function xml(marks: Mark[], duration: number, path: string): string {
   const cuts = ranges(marks, duration)
   if (!cuts.length || frame(duration) < 1) throw new Error('Select a favorite within the recording first.')
+  return clipXml(cuts.map(c=>({...c,duration,path})))
+}
+
+export type Cut = {start:number,end:number,path:string,duration:number}
+
+function sourceInfo(path:string,duration:number,id:string) {
   const local = path.replace(/^\\\\\?\\/, '').replace(/\\/g, '/')
   if (!/^[A-Za-z]:\/.+/.test(local)) throw new Error('Select a recording on a local Windows drive.')
   const url = 'file:///' + local.slice(0, 3) + local.slice(3).split('/').map(encodeURIComponent).join('/')
   const name = local.slice(local.lastIndexOf('/') + 1)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const source = '<name>' + name + '</name><duration>' + frame(duration) + '</duration>' + rate
-  const file = '<file id="source">' + source + '<pathurl>' + url + '</pathurl>' + timecode +
+  const file = '<file id="'+id+'">' + source + '<pathurl>' + url + '</pathurl>' + timecode +
     '<media><video>' + video + '</video><audio>' + audio + '<channelcount>2</channelcount></audio></media></file>'
 
+  return {file,source,id}
+}
+
+// Keep the user's selection order and manual cut boundaries, even across VODs.
+export function clipXml(cuts:Cut[]):string {
+  if (!cuts.length) throw Error('Select at least one highlight.')
+  const sources=new Map<string,ReturnType<typeof sourceInfo>>()
   const tracks = [
     { kind: 'video', index: 1, items: '' },
     { kind: 'audio', index: 1, items: '' },
     { kind: 'audio', index: 2, items: '' },
   ]
   let cursor = 0
-  cuts.forEach(({ start, end }, i) => {
+  cuts.forEach(({ start, end, duration, path }, i) => {
+    if(![start,end,duration].every(Number.isFinite)||start<0||end>duration||frame(end)<=frame(start))
+      throw Error('Invalid highlight boundaries.')
+    const first=!sources.has(path)
+    if(first)sources.set(path,sourceInfo(path,duration,'source-'+(sources.size+1)))
+    const src=sources.get(path)!
     const from = frame(start)
     const to = frame(end)
     const next = cursor + to - from
@@ -68,9 +86,9 @@ export function xml(marks: Mark[], duration: number, path: string): string {
       '<trackindex>' + index + '</trackindex><clipindex>' + (i + 1) + '</clipindex>' +
       (kind === 'audio' ? '<groupindex>1</groupindex>' : '') + '</link>').join('')
     tracks.forEach((track, t) => {
-      track.items += '<clipitem id="' + id(t) + '">' + source +
+      track.items += '<clipitem id="' + id(t) + '">' + src.source +
         '<start>' + cursor + '</start><end>' + next + '</end><in>' + from + '</in><out>' + to + '</out>' +
-        (i === 0 && t === 0 ? file : '<file id="source"/>') +
+        (first && t === 0 ? src.file : '<file id="'+src.id+'"/>') +
         '<sourcetrack><mediatype>' + track.kind + '</mediatype><trackindex>' + track.index +
         '</trackindex></sourcetrack>' + links + '</clipitem>\n'
     })
@@ -85,7 +103,7 @@ export function xml(marks: Mark[], duration: number, path: string): string {
 }
 
 // Only change the playback position. Exports and edits use the event time.
-export function reviewTime(mark: Pick<Mark, 'kind' | 'time'>): number {
-  const lead = mark.kind === 'Kill' || mark.kind === 'Death' ? 3 : 0
+export function reviewTime(mark: Pick<Mark, 'kind' | 'time'>, preRoll=3): number {
+  const lead = mark.kind === 'Kill' || mark.kind === 'Death' ? preRoll : 0
   return Math.max(0, mark.time - lead)
 }

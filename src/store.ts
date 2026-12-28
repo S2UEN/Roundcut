@@ -1,0 +1,82 @@
+import {invoke, isTauri} from '@tauri-apps/api/core'
+
+// v0.3 kept one JSON document per recording. Preserve that granularity to
+// avoid rewriting the whole library on every marker edit or playback tick.
+const owns = /^(?:review:|analysis:review:|position:review:|roundcut:).+/
+const cache = new Map<string, string>()
+const failed = new Map<string, string>()
+let initialized = false
+let startup: Promise<void> | undefined
+let writes = Promise.resolve()
+
+async function start() {
+  if (!isTauri()) return
+  const entries: Record<string, string> = {}
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (!key || !owns.test(key)) continue
+    const value = localStorage.getItem(key)
+    if (value !== null) entries[key] = value
+  }
+  // Existing SQLite rows always win. Leave the old WebView data intact as a
+  // recovery copy, and never mirror subsequent edits back into that copy.
+  if (Object.keys(entries).length) await invoke('migrate_state', {entries})
+  const rows = await invoke<Record<string, string>>('all_state')
+  if (!rows || typeof rows !== 'object' || Array.isArray(rows) ||
+      Object.keys(entries).some(key => typeof rows[key] !== 'string')) {
+    throw new Error('Incomplete library migration. Original browser data was kept.')
+  }
+  for (const [key, value] of Object.entries(rows)) {
+    if (owns.test(key)) cache.set(key, value)
+  }
+  initialized = true
+}
+
+export function initialize(): Promise<void> {
+  if (!startup) startup = start().catch(error => {
+    startup = undefined
+    throw error
+  })
+  return startup
+}
+
+function check(key: string) {
+  if (!owns.test(key)) throw new Error('Invalid Roundcut storage key.')
+  if (isTauri() && !initialized) throw new Error('Library is not ready.')
+}
+
+export function get(key: string): string | null {
+  check(key)
+  return isTauri() ? cache.get(key) ?? null : localStorage.getItem(key)
+}
+
+export function set(key: string, value: string): void {
+  check(key)
+  if (!isTauri()) {
+    localStorage.setItem(key, value)
+    return
+  }
+  cache.set(key, value)
+  writes = writes.then(async () => {
+    // A newer value can supersede this one while an earlier write is pending.
+    if (cache.get(key) !== value) return
+    try {
+      await invoke('save_state', {key, value})
+      failed.delete(key)
+    } catch (error) {
+      const message = 'Local save failed. Keep Roundcut open and retry. ' + String(error)
+      failed.set(key, message)
+      window.dispatchEvent(new CustomEvent('roundcut-storage-error', {detail:message}))
+    }
+  })
+}
+
+export async function flush(): Promise<void> {
+  // Wait for writes added while an earlier batch was in progress as well.
+  let batch: Promise<void>
+  do {
+    batch = writes
+    await batch
+  } while (writes !== batch)
+  if (failed.size) throw new Error([...failed.values()][0])
+}

@@ -1,3 +1,4 @@
+import {get} from './store'
 import {useMemo, useState} from 'react'
 import {Film, LayoutGrid, List, Play, Search, Star, X} from 'lucide-react'
 import './library.css'
@@ -54,7 +55,7 @@ function Peaks() {
 
 function starCount(vod:Vod) {
   try {
-    const marks = JSON.parse(localStorage.getItem('review:'+vod.path+':'+vod.modified) || '[]')
+    const marks = JSON.parse(get('review:'+vod.path+':'+vod.modified) || '[]')
     return Array.isArray(marks) ? marks.filter(m=>m?.favorite===true).length : 0
   } catch {return 0}
 }
