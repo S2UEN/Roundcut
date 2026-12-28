@@ -129,9 +129,14 @@ fn save_export(name: String, content: String) -> Result<String, String> {
         .map_err(|err| format!("Could not save {name}. {err}"))
 }
 
+#[tauri::command]
+async fn player_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    window.set_fullscreen(enabled).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
+        .invoke_handler(tauri::generate_handler![player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
             storage::load_state, storage::save_state, storage::migrate_state, storage::all_state, export::export_clips])
         .run(tauri::generate_context!())
         .expect("Could not start Roundcut");

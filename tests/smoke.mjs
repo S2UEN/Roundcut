@@ -95,6 +95,8 @@ try{
          rows[args.key]=args.value
          return commit()
        }
+       if(cmd==='player_fullscreen'){window.full=args.enabled;return}
+       if(cmd==='export_clips'){window.quick=args;return ['Test.mp4']}
        if(cmd==='list_vods')return [
          {name:'Beta.mp4',path:'Beta',size:2000,modified:2},
          {name:'Alpha.mp4',path:'Alpha',size:4000,modified:1}
@@ -226,6 +228,41 @@ try{
    const player=p.locator('video:not([aria-hidden])')
    const duration=await player.evaluate(v=>v.duration)
    assert.ok(duration>Math.max(...events.map(e=>e.time)))
+   if(hit.time===209){
+     await checkFit([...review,p.locator('.trimbar')],compact)
+     await p.locator('.tl-chain[title^="5K"]').click()
+     assert.equal(await p.locator('.chain-item').count(),8)
+     assert.equal(await p.locator('.trimbar span').innerText(),'26.20s')
+     await p.getByTitle('Quick export to precise MP4').click()
+     const args=await p.evaluate(()=>window.quick)
+     assert.equal(args.precise,true)
+     assert.deepEqual(args.clips.map(x=>[x.start,x.end]),[[201,227.2]])
+     await p.getByRole('button',{name:'Save 5K at 03:29 to Highlights'}).click()
+     assert.ok(await p.getByRole('button',{name:'Saved 5K at 03:29'}).isDisabled())
+     await p.getByTitle('Theater mode').click()
+     await checkFit([p.locator('.controls'),p.locator('.trimbar')],compact)
+     await p.keyboard.press('f')
+     await p.getByTitle('Exit fullscreen').waitFor()
+     assert.equal(await p.evaluate(()=>window.full),true)
+     await p.keyboard.press('Escape')
+     await p.getByTitle('Fullscreen',{exact:true}).waitFor()
+     await p.keyboard.press('t')
+     await p.getByLabel('Volume',{exact:true}).fill('36')
+     assert.equal(await player.evaluate(v=>v.volume),.36)
+     await p.getByTitle('Toggle sound').click()
+     assert.ok(await player.evaluate(v=>v.muted))
+     await p.keyboard.press('m')
+     assert.equal(await player.evaluate(v=>v.muted),false)
+     await p.getByText('Shortcuts',{exact:true}).click()
+     await p.getByRole('button',{name:'Theater mode',exact:true}).last().click()
+     await p.keyboard.press('z')
+     await p.getByText('Save shortcuts').click()
+     await p.keyboard.press('z')
+     await p.locator('.grid.theater').waitFor()
+     await p.keyboard.press('z')
+     await p.getByRole('button',{name:/^Markers/}).click()
+     await checkFit(review,desktop)
+   }
    await p.locator('.jump').filter({hasText:'Kill'}).nth(events.filter(e=>e.kind==='Kill'&&e.time<hit.time).length).click()
    await p.waitForFunction(time=>{
      const video=document.querySelector('video:not([aria-hidden])')
@@ -257,6 +294,14 @@ try{
    await p.getByText('Save settings').click()
    await p.locator('.jump').filter({hasText:'Kill'}).nth(events.filter(e=>e.kind==='Kill'&&e.time<hit.time).length).click()
    assert.equal(await p.locator('.trimbar span').innerText(),'10.00s')
+   if(hit.time===209){
+     await p.getByText('Clip settings',{exact:true}).click()
+     await p.getByLabel('Max gap between kills (seconds)').fill('2')
+     await p.getByText('Save settings').click()
+     assert.equal(await p.locator('.tl-chain[title^="5K"]').count(),0)
+     await p.locator('header').getByText('Highlights').click()
+     assert.equal(await p.locator('.cliprow').filter({hasText:'5K'}).count(),1)
+   }
    console.log('Local VOD passed',duration,'seconds,',events.length,'events, kill at',hit.time)
  }
  assert.deepEqual(errors,[])

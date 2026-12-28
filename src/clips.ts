@@ -1,7 +1,7 @@
 import type {Cut} from './review'
 export type Clip = Cut & {id:string,modified:number,name:string,weapon:string,kind:string,rating:number,tags:string,notes:string,collection:string,published:boolean,exported:string}
-export type Settings={preRoll:number,before:number,after:number}
-export const defaults:Settings={preRoll:3,before:8,after:4}
+export type Settings={preRoll:number,before:number,after:number,gap:number}
+export const defaults:Settings={preRoll:3,before:8,after:4,gap:6}
 export function suggest(at:number,duration:number,prefs:Settings){
   const start=Math.max(0,at-prefs.before)
   const end=Math.min(duration,at+prefs.after)

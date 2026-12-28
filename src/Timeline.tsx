@@ -2,10 +2,13 @@ import {useEffect, useRef, useState, type PointerEvent as ReactPointerEvent} fro
 import {convertFileSrc} from '@tauri-apps/api/core'
 import {ZoomIn, ZoomOut, Maximize2} from 'lucide-react'
 import type {Mark} from './review'
+import type {Chain} from './chains'
 import './timeline.css'
 
 type Props = {
   marks: Mark[]
+  chains: Chain[]
+  jumpChain: (chain:Chain)=>void
   duration: number
   time: number
   start: number | null
@@ -28,48 +31,62 @@ function clock(t:number,fraction=false) {
     +(fraction?'.'+Math.floor((t-whole)*10+1e-7):'')
 }
 
-// Reuse one muted decoder. Seek at most once per 100 ms and only when the
-// previous seek finished, even when scrubbing over a long recording.
+// Keep one muted decoder and only seek again after the previous frame lands.
 function Preview({path,t,x}:{path:string,t:number,x:number}) {
   const ref=useRef<HTMLVideoElement>(null)
   const latest=useRef(t)
+  const schedule=useRef<()=>void>(()=>{})
   latest.current=t
   const [ready,setReady]=useState(false)
   useEffect(()=>{
     const video=ref.current
     if(!video)return
-    let timer:number
+    let timer:number|undefined
+    let lastSeek=-Infinity
     const update=()=>{
+      timer=undefined
       if(!video.seeking && Math.abs(video.currentTime-latest.current)>=1/60) {
+        lastSeek=performance.now()
         video.currentTime=latest.current
+      }
+    }
+    schedule.current=()=>{
+      if(video.readyState>0 && !video.seeking && timer===undefined){
+        timer=window.setTimeout(update,Math.max(0,100-(performance.now()-lastSeek)))
       }
     }
     video.onloadedmetadata=update
     video.onloadeddata=()=>setReady(true)
+    video.onseeked=schedule.current
     // Ignore brief pointer crossings when the user is heading for other controls.
     const delay=window.setTimeout(()=>{
       video.src=convertFileSrc(path)
-      timer=window.setInterval(()=>{if(video.readyState>0)update()},100)
     },140)
     return ()=>{
       window.clearTimeout(delay)
-      window.clearInterval(timer)
-      video.onloadedmetadata=video.onloadeddata=null
+      window.clearTimeout(timer)
+      video.onloadedmetadata=video.onloadeddata=video.onseeked=null
       video.removeAttribute('src')
       video.load()
     }
   },[path])
+  useEffect(()=>schedule.current(),[t])
   return <div className="tl-preview" style={{left:x}}>
     {path&&<video ref={ref} aria-hidden="true" muted playsInline style={{display:ready?'block':'none'}}/>}
     {clock(t,true)}
   </div>
 }
 
-export function Timeline({marks,duration,time,start,end,seek,jump,trim,path,chosen}:Props){
+export function Timeline({marks,chains,jumpChain,duration,time,start,end,seek,jump,trim,path,chosen}:Props){
   const rail=useRef<HTMLDivElement>(null)
   const [width,setWidth]=useState(700)
   const [view,setView]=useState({left:0,zoom:1})
   const [hover,setHover]=useState<number|null>(null)
+  const [scrub,setScrub]=useState<number|null>(null)
+  const pending=useRef<number|null>(null)
+  const lastSeek=useRef(-Infinity)
+  const lastValue=useRef<number|null>(null)
+  const trimOffset=useRef(0)
   const drag=useRef<'start'|'end'|'seek'|null>(null)
   const d=duration>0?duration:1
   const maxZoom=Math.max(1,d/2)
@@ -122,24 +139,58 @@ export function Timeline({marks,duration,time,start,end,seek,jump,trim,path,chos
     return ()=>el.removeEventListener('wheel',onWheel)
   },[d,duration,maxZoom,span])
 
-  const at=(e:ReactPointerEvent)=>clamp((e.clientX-rail.current!.getBoundingClientRect().left)/width,0,1)
-  function dragTo(e:ReactPointerEvent){
-    const ratio=at(e)
-    if(!drag.current){setHover(ratio);return}
-    const value=clamp(left+span*ratio,0,duration)
-    if(drag.current==='seek')seek(value)
+  function stopMove(){
+    if(pending.current!==null)cancelAnimationFrame(pending.current)
+    pending.current=null
+  }
+  useEffect(()=>stopMove,[])
+  function move(clientX:number,final=false){
+    const ratio=(clientX-rail.current!.getBoundingClientRect().left)/width
+    if(!drag.current){setHover(clamp(ratio,0,1));return}
+    const value=clamp(left+span*ratio+trimOffset.current,0,duration)
+    if(drag.current==='seek'){
+      // The playhead follows each display frame. Limit decoder work on HDD
+      // recordings, and always commit the exact position on pointer release.
+      setScrub(final?null:value)
+      if(lastValue.current!==value && (final || performance.now()-lastSeek.current>=80)){
+        lastSeek.current=performance.now()
+        lastValue.current=value
+        seek(value)
+      }
+      return
+    }
     if(start==null||end==null)return
     if(drag.current==='start')trim(clamp(value,0,end-1/60),end)
     if(drag.current==='end')trim(start,clamp(value,start+1/60,duration))
   }
+  function queueMove(e:ReactPointerEvent){
+    stopMove()
+    const x=e.clientX
+    pending.current=requestAnimationFrame(()=>{pending.current=null;move(x)})
+  }
+  function finish(){
+    stopMove()
+    drag.current=null
+    setScrub(null)
+  }
   function begin(e:ReactPointerEvent,action:NonNullable<typeof drag.current>){
     e.stopPropagation()
     if(e.button!==0||!duration)return
+    stopMove()
     setHover(null)
     drag.current=action
     rail.current!.setPointerCapture(e.pointerId)
-    if(action==='seek')dragTo(e)
+    const bound=action==='start'?start:action==='end'?end:null
+    // Preserve the grab point inside the handle, especially on long VODs.
+    trimOffset.current=bound===null?0:bound-left-span*(e.clientX-rail.current!.getBoundingClientRect().left)/width
+    if(action==='seek'){
+      lastSeek.current=-Infinity
+      lastValue.current=null
+      move(e.clientX)
+    }
   }
+  const head=scrub??time
+  const groups=chains.filter(c=>c.time<=right&&c.last>=left)
   const anchor=inView(time)?clamp((time-left)/span,0,1):.5
   const selection=start!=null&&end!=null&&end>start
   return <div className="tl">
@@ -154,12 +205,16 @@ export function Timeline({marks,duration,time,start,end,seek,jump,trim,path,chos
       <button disabled={zoom<=1} title="Fit timeline" onClick={()=>setView({left:0,zoom:1})}><Maximize2/></button>
     </div>
     <div className="tl-body">
-      <div className="tl-names"><span>Kills</span><span>Deaths</span><span>Other</span></div>
+      <div className="tl-names"><span>Kills</span><span>Deaths</span><span>Multi-kills</span><span>Other</span></div>
       <div className="rail tl-rail" ref={rail}
-        onPointerDown={e=>begin(e,'seek')} onPointerMove={dragTo}
-        onPointerLeave={()=>setHover(null)} onLostPointerCapture={()=>drag.current=null}>
+        onPointerDown={e=>begin(e,'seek')} onPointerMove={queueMove}
+        onPointerUp={e=>{
+          if(drag.current && (drag.current==='seek'||pending.current!==null))move(e.clientX,true)
+          finish()
+        }}
+        onPointerLeave={()=>{stopMove();setHover(null)}} onLostPointerCapture={finish}>
         <div className="tl-ruler" role="slider" aria-label="Seek" tabIndex={0}
-          aria-valuemin={0} aria-valuemax={duration} aria-valuenow={time} aria-valuetext={clock(time,true)}
+          aria-valuemin={0} aria-valuemax={duration} aria-valuenow={head} aria-valuetext={clock(head,true)}
           onKeyDown={e=>{
             if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
               e.preventDefault();e.stopPropagation();seek(clamp(time+(e.key==='ArrowLeft'?-1:1),0,duration))
@@ -169,9 +224,25 @@ export function Timeline({marks,duration,time,start,end,seek,jump,trim,path,chos
         </div>
         {duration>0&&marks.filter(m=>inView(m.time)).map(m=>
           <button key={m.id} className={'tl-mark'+(m.id===chosen?' tl-chosen':'')+(m.favorite?' tl-fav':'')}
-            style={{left:percent(m.time),top:m.kind==='Kill'?24:m.kind==='Death'?48:72,background:colors[m.kind]||'#bdc9dd'}}
+            style={{left:percent(m.time),top:m.kind==='Kill'?21:m.kind==='Death'?40:78,background:colors[m.kind]||'#bdc9dd'}}
             title={m.kind+' '+clock(m.time)+(m.kind==='Kill'||m.kind==='Death'?' · Shift-click for exact time':'')}
             onPointerDown={e=>e.stopPropagation()} onClick={e=>jump(m,e.shiftKey)}/>)}
+        {duration>0&&groups.map((c,i)=>{
+          // Expand short bursts to a readable badge where adjacent bursts allow.
+          // At higher zoom the button covers the whole visible kill sequence.
+          const px=(t:number)=>clamp((t-left)/span,0,1)*width
+          const first=px(c.time),last=px(c.last)
+          const min=i===0?0:(px(groups[i-1].last)+first)/2+1
+          const max=i===groups.length-1?width:(last+px(groups[i+1].time))/2-1
+          const size=Math.max(4,Math.min(max-min,Math.max(last-first,22)))
+          const x=clamp((first+last-size)/2,min,max-size)
+          const title=c.count+'K · '+clock(c.time,true)+' – '+clock(c.last,true)
+          return <button key={c.id} className={'tl-chain'+(c.id===chosen?' tl-chosen':'')}
+            title={title} aria-label={title} style={{left:x,width:size}}
+            onPointerDown={e=>e.stopPropagation()} onClick={()=>jumpChain(c)}>
+            {size>=(c.count>=10?20:14)&&c.count+'K'}
+          </button>
+        })}
         {selection&&start<=right&&end>=left&&<>
           <div className="tl-selected" style={{left:percent(Math.max(start,left)),right:(right-Math.min(right,end))/span*100+'%'}}/>
           {(['start','end'] as const).map(side=>{
@@ -188,7 +259,7 @@ export function Timeline({marks,duration,time,start,end,seek,jump,trim,path,chos
               }}/>
           })}
         </>}
-        {inView(time)&&<div className="tl-head" style={{left:percent(time)}}/>}
+        {inView(head)&&<div className="tl-head" style={{left:percent(head)}}/>}
         {hover!=null&&duration>0&&<>
           <div className="tl-guide" style={{left:hover*100+'%'}}/>
           <Preview t={Math.min(left+hover*span,Math.max(0,duration-1/60))}

@@ -238,7 +238,7 @@ mod tests {
         let folder = Path::new(super::super::LIBRARY).join(super::super::EXPORT_DIR);
         let clips = [ClipRequest {
             path: std::env::var("ROUNDCUT_VOD").unwrap(),
-            name: "Sheriff".into(), start:206.0, end:226.0,
+            name: "Sheriff 5K".into(), start:201.0, end:227.2,
         }];
         for precise in [false,true] {
             let mut seen = Vec::new();
@@ -249,7 +249,7 @@ mod tests {
             assert_eq!(outputs.len(),1);
             let seconds = duration(&tools,&outputs[0]).unwrap();
             println!("MP4 {:.3}s {}", seconds,outputs[0]);
-            assert!((seconds-20.).abs() < if precise {0.04} else {3.0});
+            assert!((seconds-26.2).abs() < if precise {0.04} else {3.0});
         }
     }
 }

@@ -1,8 +1,16 @@
-# Roundcut • Windows preview 0.4
+# Roundcut • Windows preview 0.5.0-alpha.1
 
 ![Recording library](library.png)
 
 Launch Roundcut.exe in the Roundcut directory. Keep WebView2Loader.dll beside it. The app uses the installed WebView2 runtime. It runs on demand, with no startup service, Riot account, or game connection.
+
+## Multi-kills and player controls
+
+Open **Multi-kills** after analysis or choose a numbered badge in the Multi-kills lane. Each group uses a maximum gap of six seconds between adjacent kills. Adjust the gap in **Clip settings** without rescanning. Deaths and marked round or match boundaries reset grouping. Groups use both automatic and manual markers. A 5K in Team Deathmatch is a five-kill sequence. Competitive detection is outside this preview.
+
+Select a group for a suggested range from eight seconds before the first kill to four seconds after the last, using your clip settings. The bookmark button saves the suggested range immediately. Use **Save clip** for adjusted cuts. **MP4** exports the selected range directly as a precise H.264 clip to the HDD without requiring a saved highlight.
+
+Use F for fullscreen, T for theater mode, M for mute and Escape to leave a viewing mode. Adjust playback volume with the slider. Remap keys in **Shortcuts**. Frame steps use the 60 fps recording profile.
 
 ## Review
 
