@@ -8,6 +8,7 @@ const original=String.raw`M:\VOD`
 const alternate=String.raw`D:\Game clips\TDM #2`
 const detectedTools=String.raw`D:\Programs\FFmpeg\bin`
 const chosenTools=String.raw`E:\Video tools\bin`
+const managedTools=String.raw`C:\Roundcut\ffmpeg\bin`
 const alphaKey='review:'+original+'\\Alpha.mp4:1'
 let browser
 try{
@@ -73,7 +74,7 @@ try{
  const download=p.waitForEvent('download')
  await p.getByText('CSV',{exact:true}).click()
  assert.match((await download).suggestedFilename(),/\.csv$/)
- await p.addInitScript(({original,alphaKey,detectedTools})=>{
+ await p.addInitScript(({original,alphaKey,detectedTools,managedTools})=>{
    window.isTauri=true
    // A ten-second silent WAV lets the video element load real metadata offline.
    const wav=new Uint8Array(80044), data=new DataView(wav.buffer)
@@ -92,7 +93,9 @@ try{
        return {source:'bundled',directory:'C:\\Roundcut\\tools',selected:null,detected:[]}
      }
      const selected=sessionStorage.getItem('tools')
-     return {source:selected?'selected':'missing',directory:selected,selected,detected:[detectedTools]}
+     const managed=sessionStorage.getItem('installed')?managedTools:null
+     const detected=sessionStorage.getItem('without-detected')?[]:[detectedTools]
+     return {source:selected?'selected':managed?'managed':'missing',directory:selected||managed,selected,detected}
    }
    let id=0
    window.__TAURI_INTERNALS__={
@@ -116,6 +119,23 @@ try{
          return window.pickLibrary??null
        }
        if(cmd==='tools_status')return toolStatus()
+       if(cmd==='install_ffmpeg'){
+         const send=callbacks.get(args.onProgress.id)
+         const attempts=Number(sessionStorage.getItem('install-attempts'))+1
+         sessionStorage.setItem('install-attempts',String(attempts))
+         if(attempts===1){
+           send({index:0,end:true})
+           throw Error('Mock download failed')
+         }
+         send({index:0,message:'Verifying FFmpeg package'})
+         return new Promise(resolve=>{
+           window.finishInstall=()=>{
+             send({index:1,end:true})
+             sessionStorage.setItem('installed','1')
+             resolve(toolStatus())
+           }
+         })
+       }
        if(cmd==='open_ffmpeg_download'){window.downloadRequested=true;return}
        if(cmd==='choose_tools')return window.pickTools??null
        if(cmd==='use_tools'){
@@ -157,7 +177,7 @@ try{
    }
    if(!localStorage.getItem(alphaKey))localStorage.setItem(alphaKey,
      JSON.stringify([{id:'manual',kind:'Clutch',time:1,note:'Keep',favorite:true}]))
- },{original,alphaKey,detectedTools})
+ },{original,alphaKey,detectedTools,managedTools})
  await p.reload()
  await p.waitForSelector('.rc-recording')
  assert.equal(await p.locator('.rc-recording').count(),2)
@@ -233,6 +253,7 @@ try{
  assert.ok(await p.getByRole('button',{name:'Export selected'}).isEnabled())
 
  const setup=p.getByRole('dialog',{name:'Roundcut setup'})
+ const install=setup.getByRole('button',{name:'Download and install FFmpeg',exact:true})
  async function openSetup(){
    if(!await setup.isVisible())await p.locator('nav').getByRole('button',{name:/Setup/i}).click()
    await setup.waitFor()
@@ -247,6 +268,7 @@ try{
    if(folder)await p.locator('.path').filter({hasText:folder}).waitFor()
  }
  await openSetup()
+ assert.equal(await install.count(),0,'Bundled tools should suppress the installer')
  await pickLibrary(null)
  assert.equal(await p.locator('.path').innerText(),original)
  await pickLibrary(alternate)
@@ -286,8 +308,9 @@ try{
  const useTools=setup.getByRole('button',{name:'Use this folder'})
  const browse=setup.getByRole('button',{name:'Browse for FFmpeg'})
  await setup.filter({hasText:detectedTools}).waitFor()
+ assert.equal(await install.count(),0,'Offer the detected installation first')
  assert.equal(await p.evaluate(()=>sessionStorage.getItem('tools')),null)
- await setup.getByRole('button',{name:'Get FFmpeg'}).click()
+ await setup.getByRole('button',{name:'Manual download'}).click()
  assert.equal(await p.evaluate(()=>window.downloadRequested),true)
  await browse.click()
  assert.equal(await p.evaluate(()=>sessionStorage.getItem('tools')),null,'Cancel must leave tool selection alone')
@@ -307,6 +330,37 @@ try{
  await openSetup()
  await setup.filter({hasText:chosenTools}).waitFor()
  await closeSetup()
+ // No tools anywhere. Opening setup must not start a download without a click.
+ await p.evaluate(()=>{
+   sessionStorage.removeItem('tools')
+   sessionStorage.setItem('without-detected','1')
+ })
+ await p.reload()
+ await openSetup()
+ await install.waitFor()
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('install-attempts')),null)
+ await install.click()
+ await setup.getByText(/Mock download failed/).waitFor()
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('installed')),null)
+ await install.click()
+ await setup.getByText(/Verifying FFmpeg package/).waitFor()
+ assert.ok(await browse.isDisabled(),'Disable tool changes until the download finishes')
+ await p.evaluate(()=>window.finishInstall())
+ await setup.filter({hasText:managedTools}).waitFor()
+ assert.equal(await install.count(),0)
+ await p.evaluate(path=>{window.pickTools=path},chosenTools)
+ await browse.click()
+ await useTools.click()
+ await setup.getByRole('button',{name:'Reset tools'}).click()
+ await setup.filter({hasText:managedTools}).waitFor()
+ await closeSetup()
+ await p.reload()
+ await openSetup()
+ await setup.filter({hasText:managedTools}).waitFor()
+ assert.equal(await install.count(),0)
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('install-attempts')),'2')
+ await closeSetup()
+ console.log('FFmpeg installer opt-in, progress, retry and persistence passed')
  await p.getByTitle('Beta.mp4').waitFor()
  console.log('Folder selection, offline clips, path-aware XML and FFmpeg setup passed')
  if(process.env.ROUNDCUT_VOD){

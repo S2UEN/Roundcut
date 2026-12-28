@@ -8,7 +8,7 @@ Launch Roundcut.exe in the Roundcut directory. Keep WebView2Loader.dll beside it
 
 1. Open **Setup** in the sidebar and click **Choose folder**. Select the local folder where OBS saves your MP4 recordings. Roundcut remembers the selection. Existing users with M:\VOD can continue using it without moving any recordings.
 2. Check **FFmpeg**. If Roundcut already has both tools in its tools directory, no setup is required. Otherwise review detected installations and confirm a trusted one with **Use this folder**. You can also use **Browse for FFmpeg** to choose the folder containing ffmpeg.exe and ffprobe.exe, or its parent if the tools are under bin.
-3. If you need FFmpeg, **Get FFmpeg** opens the [Windows builds page](https://www.gyan.dev/ffmpeg/builds/). Extract the Essentials ZIP, browse to its bin folder and confirm. Roundcut does not install programs or change your system PATH. **Reset tools** removes your custom choice and restores bundled tools if available.
+3. If no tools are found, click **Download and install FFmpeg**. Roundcut downloads the [Gyan Windows x64 Essentials 9.1 ZIP](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (119 MB), checks its pinned SHA-256, then installs ffmpeg.exe, ffprobe.exe and the accompanying license and readme under `%LOCALAPPDATA%\local.roundcut.desktop\ffmpeg`. No administrator privileges or PATH changes are needed. This uses the Windows curl.exe and tar.exe utilities. If unavailable, select **Manual download**, extract the Essentials ZIP and browse to its bin folder. **Reset tools** clears your manual selection and uses included or previously installed tools if available.
 4. Select **Done**. Playback, manual markers, saved highlights and CSV or Resolve XML export work without FFmpeg. Automatic detection and MP4 export require both tools.
 
 Switching libraries leaves recordings and highlights in place. Highlights from another folder appear offline until you select their original folder again. The app lists direct MP4 files only. Use ordinary local folders, avoiding network shares, symlinks and junctions. Outputs are saved in a **Roundcut Exports** subfolder of your selected library.
@@ -61,3 +61,9 @@ cargo test --manifest-path src-tauri/Cargo.toml export::tests::local_vod -- --ig
 The export test writes two MP4s in the Roundcut Exports subfolder next to the test recording. To run the real playback check, set ROUNDCUT_MARKERS to a detector JSON file and run node tests/smoke.mjs with ROUNDCUT_VOD set. The browser uses mock desktop commands and local media.
 
 The analysis local_vod test prints a PREDICTIONS= line. Save the JSON array after the equals sign outside Git. Compare it against a manually reviewed CSV containing Seconds and Event columns with node tests/compare.mjs predictions.json reviewed.csv. Matching is one-to-one within one second by event type. Keep private video and marker files out of version control.
+
+The optional native installer test downloads the actual pinned package into an isolated directory, checks both executable versions and cleans up afterward. Run `cargo test --manifest-path src-tauri/Cargo.toml live_download -- --ignored --nocapture` on Windows x64.
+
+## License
+
+Roundcut's source code is available under the [MIT License](LICENSE). Third-party dependencies retain their own licenses. The separately downloaded Gyan FFmpeg Essentials build is GPLv3 and includes its own LICENSE and README.txt.

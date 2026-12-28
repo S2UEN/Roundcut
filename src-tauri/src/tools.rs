@@ -1,6 +1,9 @@
 //! Discover installed FFmpeg without launching programs from PATH. Only the
 //! bundled pair or an explicitly selected installation may run media jobs.
+mod installer;
 use crate::library;
+const MANAGED: &str = "managed_ffmpeg";
+static SETUP: Mutex<()> = Mutex::new(());
 use std::{
     env, fs,
     io::Read,
@@ -33,7 +36,8 @@ fn local(path: &Path) -> bool {
     ) {
         return false;
     }
-    path.is_absolute() && path.to_str().is_some()
+    path.is_absolute()
+        && path.to_str().is_some()
         && !path.components().any(|c| c == Component::ParentDir)
 }
 
@@ -43,7 +47,10 @@ fn executable(path: &Path) -> bool {
     }
     // A lightweight format check only. Trust still comes from user selection.
     let mut header = [0; 2];
-    fs::File::open(path).and_then(|mut f| f.read_exact(&mut header)).is_ok() && &header == b"MZ"
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .is_ok()
+        && &header == b"MZ"
 }
 
 fn valid(dir: &Path) -> bool {
@@ -62,7 +69,8 @@ fn locate(dir: PathBuf) -> Option<PathBuf> {
 }
 
 fn discover() -> Vec<PathBuf> {
-    let mut candidates: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    let mut candidates: Vec<_> =
+        env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
     candidates.push(PathBuf::from(r"C:\ffmpeg"));
     for key in ["ProgramFiles", "LOCALAPPDATA"] {
         let Some(root) = env::var_os(key).map(PathBuf::from).filter(|p| local(p)) else {
@@ -77,8 +85,13 @@ fn discover() -> Vec<PathBuf> {
                 continue;
             };
             for entry in entries.flatten() {
-                if !entry.file_name().to_string_lossy().to_ascii_lowercase().contains("ffmpeg")
-                    || crate::check_directory(&entry.path()).is_err() {
+                if !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains("ffmpeg")
+                    || crate::check_directory(&entry.path()).is_err()
+                {
                     continue;
                 }
                 candidates.push(entry.path());
@@ -90,7 +103,10 @@ fn discover() -> Vec<PathBuf> {
     }
     let mut paths: Vec<PathBuf> = Vec::new();
     for candidate in candidates.into_iter().filter_map(locate) {
-        if !paths.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(candidate.as_os_str())) {
+        if !paths
+            .iter()
+            .any(|p| p.as_os_str().eq_ignore_ascii_case(candidate.as_os_str()))
+        {
             paths.push(candidate);
         }
     }
@@ -102,26 +118,72 @@ fn resolve(selected: Option<&Path>, bundled: &Path) -> Option<PathBuf> {
     valid(dir).then(|| dir.to_owned())
 }
 
-pub(crate) fn directory() -> Result<PathBuf, String> {
-    resolve(library::read_path(SETTING)?.as_deref(), &bundled()?)
-        .ok_or_else(|| "FFmpeg is unavailable. Choose a folder containing ffmpeg.exe and ffprobe.exe in settings.".to_owned())
-}
-
 fn status(mut detected: Vec<PathBuf>) -> Result<ToolsStatus, String> {
     let selected = library::read_path(SETTING)?;
-    let directory = resolve(selected.as_deref(), &bundled()?);
-    let source = match (&directory, &selected) {
-        (None, _) => "missing",
-        (Some(_), Some(_)) => "selected",
-        (Some(_), None) => "bundled",
+    let included = bundled()?;
+    let managed = library::read_path(MANAGED)?.filter(|p| valid(p));
+    let mut directory = resolve(selected.as_deref(), &included);
+    let source = if directory.is_some() {
+        if selected.is_some() {
+            "selected"
+        } else {
+            "bundled"
+        }
+    } else if managed.is_some() {
+        directory = managed;
+        "managed"
+    } else {
+        "missing"
     };
+    if directory.is_none() && valid(&included) && !detected.contains(&included) {
+        detected.push(included);
+    }
     detected.retain(|p| Some(p) != directory.as_ref());
-    Ok(ToolsStatus { directory, source, selected, detected })
+    Ok(ToolsStatus {
+        directory,
+        source,
+        selected,
+        detected,
+    })
+}
+
+pub(crate) fn directory() -> Result<PathBuf, String> {
+    status(vec![])?
+        .directory
+        .ok_or_else(|| "FFmpeg is unavailable. Install it or choose a folder in Setup.".to_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn install_ffmpeg(
+    on_progress: tauri::ipc::Channel<String>,
+) -> Result<ToolsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = SETUP
+            .try_lock()
+            .map_err(|_| "FFmpeg setup is already running.")?;
+        let current = status(discover())?;
+        if current.directory.is_some() || !current.detected.is_empty() {
+            return Ok(current);
+        }
+        let root = env::var_os("LOCALAPPDATA").ok_or("Local application folder unavailable.")?;
+        let parent = PathBuf::from(root)
+            .join("local.roundcut.desktop")
+            .join("ffmpeg");
+        let bin = installer::install(&parent, |s| {
+            let _ = on_progress.send(s.to_owned());
+        })?;
+        library::save_path(MANAGED, Some(&bin))?;
+        status(vec![])
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn tools_status() -> Result<ToolsStatus, String> {
-    tauri::async_runtime::spawn_blocking(|| status(discover())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(|| status(discover()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -140,13 +202,18 @@ pub(crate) async fn choose_tools(window: tauri::WebviewWindow) -> Result<Option<
         };
         *PICKED.lock().unwrap() = selected.clone();
         Ok(selected)
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn use_tools(path: Option<PathBuf>) -> Result<ToolsStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let detected = discover();
+        let _lock = SETUP
+            .try_lock()
+            .map_err(|_| "FFmpeg setup is already running.")?;
+        let detected = status(discover())?.detected;
         let picked = PICKED.lock().unwrap().take();
         if let Some(dir) = &path {
             if (picked.as_ref() != Some(dir) && !detected.contains(dir)) || !valid(dir) {
@@ -155,7 +222,9 @@ pub(crate) async fn use_tools(path: Option<PathBuf>) -> Result<ToolsStatus, Stri
         }
         library::save_path(SETTING, path.as_deref())?;
         status(detected)
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -167,7 +236,10 @@ mod tests {
         let root = env::temp_dir().join(format!(
             "roundcut-tools-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -188,7 +260,14 @@ mod tests {
 
     #[test]
     fn ignores_relative_and_network_paths() {
-        for path in ["", ".", "bin", "../ffmpeg", r"\\server\share", r"\\?\C:\Tools"] {
+        for path in [
+            "",
+            ".",
+            "bin",
+            "../ffmpeg",
+            r"\\server\share",
+            r"\\?\C:\Tools",
+        ] {
             assert!(!local(Path::new(path)));
         }
     }

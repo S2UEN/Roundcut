@@ -1,9 +1,9 @@
 import {useEffect,useRef,useState} from 'react'
-import {invoke} from '@tauri-apps/api/core'
-import {CheckCircle2,ExternalLink,FolderOpen,ScanLine,X} from 'lucide-react'
+import {Channel,invoke} from '@tauri-apps/api/core'
+import {CheckCircle2,Download,ExternalLink,FolderOpen,ScanLine,X} from 'lucide-react'
 import './setup.css'
 
-export type ToolsStatus={directory:string|null,source:'bundled'|'selected'|'missing',detected:string[],selected:string|null}
+export type ToolsStatus={directory:string|null,source:'bundled'|'managed'|'selected'|'missing',detected:string[],selected:string|null}
 export const exportPath=(folder:string)=>folder.replace(/[\\/]+$/,'')+'\\Roundcut Exports'
 
 type Props={
@@ -15,6 +15,7 @@ type Props={
 export function Setup({folder,count,error,tools,toolError,refresh,setTools,close,reviewing}:Props){
  const ref=useRef<HTMLDialogElement>(null)
  const [busy,working]=useState(false),[message,report]=useState('')
+ const [progress,showProgress]=useState('')
  const [picked,pick]=useState('')
  useEffect(()=>{
   const dialog=ref.current!
@@ -28,6 +29,15 @@ export function Setup({folder,count,error,tools,toolError,refresh,setTools,close
  }
  async function change(){
   if(await invoke<string|null>('choose_library'))await refresh()
+ }
+ async function install(){
+  showProgress('Checking for installed tools…')
+  let active=true
+  try{
+   const onProgress=new Channel<string>(message=>{if(active)showProgress(message)})
+   const result=await invoke<ToolsStatus>('install_ffmpeg',{onProgress})
+   setTools(result);pick('')
+  }finally{active=false;showProgress('')}
  }
  async function browse(){
   pick('')
@@ -51,7 +61,7 @@ export function Setup({folder,count,error,tools,toolError,refresh,setTools,close
   </div>
   <div className="setup-block">
    <div className="row"><ScanLine/><strong>FFmpeg</strong><div className="grow"/>
-    {tools?.directory?<span className="ready"><CheckCircle2/> {tools.source==='bundled'?'Included tools':'Selected tools'}</span>:<span>Setup needed</span>}
+    {tools?.directory?<span className="ready"><CheckCircle2/> {tools.source==='bundled'?'Included tools':tools.source==='managed'?'Installed by Roundcut':'Selected tools'}</span>:<span>Setup needed</span>}
    </div>
    {tools?.directory&&<code>{tools.directory}</code>}
    {toolError&&<p role="alert">{toolError}</p>}
@@ -61,12 +71,17 @@ export function Setup({folder,count,error,tools,toolError,refresh,setTools,close
      <small>{picked?'Selected folder':'Found on this PC'} · Only use tools you trust.</small>
      {candidates.map(path=><div className="row" key={path}><code>{path}</code><button className="primary" disabled={busy} onClick={()=>run(()=>use(path))}>Use this folder</button></div>)}
    </div>}
+   {tools&&!tools.directory&&!candidates.length&&<div className="setup-install">
+    <button className="primary" disabled={busy} onClick={()=>run(install)}><Download/>Download and install FFmpeg</button>
+    {progress?<div role="status"><progress aria-label="FFmpeg setup progress"/>{progress}</div>:
+    <small>Gyan Essentials 9.1 for Windows x64 · 119 MB from GitHub. Installs both tools in this user’s local Roundcut folder. No admin access or PATH changes.</small>}
+   </div>}
    <div className="setup-actions">
      <button disabled={busy} onClick={()=>run(browse)}><FolderOpen/>Browse for FFmpeg</button>
      {tools?.selected&&<button disabled={busy} onClick={()=>run(()=>use(null))}>Reset tools</button>}
-     <button disabled={busy} onClick={()=>run(()=>invoke<void>('open_ffmpeg_download'))}>Get FFmpeg<ExternalLink/></button>
+     <button disabled={busy} onClick={()=>run(()=>invoke<void>('open_ffmpeg_download'))}>Manual download<ExternalLink/></button>
    </div>
-   <small>For Windows, extract the Essentials ZIP and choose its bin folder containing ffmpeg.exe and ffprobe.exe. Get FFmpeg opens gyan.dev in your browser.</small>
+   <small>For manual setup, extract the Essentials ZIP and choose its bin folder containing ffmpeg.exe and ffprobe.exe. Manual download opens gyan.dev in your browser.</small>
   </div>
   {message&&<p role="alert">{message}</p>}
   <div className="row"><small>{busy?'Working…':'Changes are saved on this PC.'}</small><div className="grow"/><button className="primary" disabled={busy} onClick={close}>Done</button></div>

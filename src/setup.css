@@ -21,3 +21,6 @@
 .shell .path{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex-shrink:0}
 .batch p{overflow-wrap:anywhere}
 @media(max-height:740px){.shell nav{padding-block:15px}.shell nav small{margin-top:12px}.shell nav button{padding-block:9px}.shell .disk{padding-block:12px 6px}}
+.setup-install{display:grid;gap:9px;padding:12px;background:#0e1825;border:1px solid #314e6a;border-radius:9px}
+.setup-install [role=status]{display:grid;gap:6px;font-size:13px;color:var(--ice)}
+.setup-install progress{width:100%;height:6px;accent-color:var(--ice)}

@@ -156,7 +156,7 @@ async fn player_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Resul
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
-            library::library_path, library::choose_library, open_ffmpeg_download, tools::tools_status, tools::use_tools, tools::choose_tools,
+            library::library_path, library::choose_library, open_ffmpeg_download, tools::install_ffmpeg, tools::tools_status, tools::use_tools, tools::choose_tools,
             storage::load_state, storage::save_state, storage::migrate_state, storage::all_state, export::export_clips])
         .run(tauri::generate_context!())
         .expect("Could not start Roundcut");
