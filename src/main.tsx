@@ -1,33 +1,62 @@
 import {useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {convertFileSrc,invoke,isTauri} from '@tauri-apps/api/core'
-import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Film,RefreshCw,Folder,Download,Crosshair,Volume2,VolumeX,ChevronDown} from 'lucide-react'
+import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown} from 'lucide-react'
 import {csv,xml,ranges,type Mark} from './review'
 import './style.css'
+import {Library} from './Library'
 
 type Vod={name:string,path:string,modified:number,size:number}
 const sample:Vod={name:'Practice timeline',path:'',modified:0,size:0}
-const colors:Record<string,string>={'Kill':'#bcf571','Death':'#ff8179','Clutch':'#c1a3ff','Ace':'#ffcf6e','Round':'#90bffe','Match start':'#70e2dd','Match end':'#70e2dd'}
+const colors:Record<string,string>={'Kill':'#83d8ff','Death':'#ff8179','Clutch':'#c1a3ff','Ace':'#ffcf6e','Round':'#90bffe','Match start':'#70e2dd','Match end':'#70e2dd'}
 const examples=['Match start','Round','Kill','Death','Round','Kill','Kill','Clutch','Ace','Match end'].map((kind,i)=>({id:String(i),kind,time:[4,24,47,65,102,119,126,132,211,235][i],favorite:[5,6,7,8].includes(i),note:['','','Sheriff one tap','','','Entry','','1v3 • post-plant','Clean sweep',''][i]}))
 function clock(t:number){return [Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')}
 function App(){
- const [files,setFiles]=useState<Vod[]>([]),[vod,select]=useState(sample),[error,warn]=useState(''),[busy,setBusy]=useState(false)
- async function refresh(initial=false){
+ const [files,setFiles]=useState<Vod[]>([]),[vod,select]=useState<Vod|null>(null),[error,warn]=useState(''),[busy,setBusy]=useState(false)
+ const [stars,filter]=useState(false),[help,show]=useState(false)
+ async function refresh(){
   setBusy(true)
-  try{const list=isTauri()?await invoke<Vod[]>('list_vods'):[];setFiles(list);warn('')
-   if(initial&&list.length)select(list[0])
-  }catch(e){warn(String(e))}finally{setBusy(false)}
+  try{setFiles(isTauri()?await invoke<Vod[]>('list_vods'):[]);warn('')}
+  catch(e){warn(String(e))}finally{setBusy(false)}
  }
- useEffect(()=>{void refresh(true)},[])
- return <><header><b className="brand"><i/>Roundcut</b><span className="tag">VOD REVIEW</span><div className="grow"/><Folder size={16}/>M:\VOD<button title="Refresh recordings" onClick={()=>refresh()} disabled={busy}><RefreshCw size={16}/>Refresh</button></header>
- <main><div className="heading"><label><Film size={20}/><select aria-label="Recording" value={vod.path} onChange={e=>select(files.find(f=>f.path===e.target.value)??sample)}>
+ useEffect(()=>{void refresh()},[])
+ useEffect(()=>{
+  function dismiss(e:KeyboardEvent){if(e.key==='Escape')show(false)}
+  window.addEventListener('keydown',dismiss)
+  return ()=>window.removeEventListener('keydown',dismiss)
+ },[])
+ const brand=<b className="brand"><i/>Roundcut</b>
+ const shortcuts=<button className="shortcut" onClick={()=>show(true)}><Keyboard size={17}/>Shortcuts</button>
+ const heading=stars?'Favorites':'Recordings'
+ return <>{vod?<main className="studio">
+ <header>{brand}<button onClick={()=>select(null)}><ArrowLeft size={16}/>{heading}</button>
+ <label><select aria-label="Recording" value={vod.path} onChange={e=>select(files.find(f=>f.path===e.target.value)??sample)}>
  {files.map(f=><option key={f.path} value={f.path}>{f.name}</option>)}<option value="">Practice timeline</option></select><ChevronDown size={17}/></label>
- <span>{error|| (files.length?files.length+' local recording(s)':'No MP4s yet. Finish an OBS recording, then refresh.')}</span></div>
- <Review key={vod.path+vod.modified} vod={vod}/></main></>
+ <div className="grow"/>{shortcuts}</header>
+ <Review key={vod.path+vod.modified} vod={vod}/></main>:
+ <div className="shell"><nav>{brand}
+ <small>WORKSPACE</small>
+ <button aria-current={!stars} onClick={()=>filter(false)}><Clapperboard/>{'Recordings'}<span>{files.length}</span></button>
+ <button aria-current={stars} onClick={()=>filter(true)}><Star/>Favorites</button>
+ <small>LEARN</small>
+ <button onClick={()=>select(sample)}><CirclePlay/>Practice</button>
+ {shortcuts}
+ <div className="grow"/>
+ <div className="disk"><HardDrive size={17}/>Local storage</div>
+ <span className="path">M:\VOD</span>
+ <span className="size">{(files.reduce((n,f)=>n+f.size,0)/1e9).toFixed(2)} GB of recordings</span>
+ </nav>
+ <main className="libraryMain"><div className="libheading"><h1>{heading}</h1><div className="grow"/>
+ <button disabled={busy} onClick={refresh} title="Refresh recordings"><RefreshCw size={15}/>{busy?'Scanning…':'Refresh'}</button></div>
+ {error&&<p role="alert">{error}</p>}
+ <Library files={files} sample={sample} open={select} favorites={stars}/></main></div>}
+ {help&&<div className="shade" onClick={()=>show(false)}><div role="dialog" aria-modal="true" aria-label="Review shortcuts" onClick={e=>e.stopPropagation()}>
+ <div className="row"><strong>Review shortcuts</strong><div className="grow"/><button autoFocus aria-label="Close" onClick={()=>show(false)}><X/></button></div>
+ {Object.entries({'Space':'Play or pause','←  /  →':'Skip 5 seconds',K:'Mark kill',D:'Mark death',C:'Mark clutch',A:'Mark ace'}).map(([k,v])=><p key={k}>{v}<kbd>{k}</kbd></p>)}</div></div>}</>
 }
 function Review({vod}:{vod:Vod}){
  const demo=!vod.path, video=useRef<HTMLVideoElement>(null),key='review:'+vod.path+':'+vod.modified
- const [marks,set]=useState<Mark[]>(()=>demo?examples:JSON.parse(localStorage.getItem(key)??'[]'))
+ const [marks,set]=useState<Mark[]>(()=>{if(demo)return examples;const stored:Mark[]=JSON.parse(localStorage.getItem(key)??'[]');return stored.sort((a,b)=>a.time-b.time)})
  const [t,time]=useState(demo?132:0),[d,duration]=useState(demo?240:0),[playing,play]=useState(false),[mute,muteSet]=useState(false)
  const [filter,by]=useState('All'),[status,msg]=useState(''),[speed,rate]=useState(1),[chosen,choose]=useState(demo?'7':'')
  const cuts=ranges(marks,d), current=marks.find(m=>m.id===chosen)
@@ -59,7 +88,7 @@ function Review({vod}:{vod:Vod}){
  }
  useEffect(()=>{
   function onKey(e:KeyboardEvent){
-   if(e.ctrlKey||e.altKey||e.metaKey||(e.target as HTMLElement).matches('input,select,textarea'))return
+   if(document.querySelector('[role=dialog]')||e.ctrlKey||e.altKey||e.metaKey||(e.target as HTMLElement).matches('input,select,textarea'))return
    if(e.code==='Space'){e.preventDefault();toggle()}
    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();seek(t+(e.key==='ArrowLeft'?-5:5))}
    if(!e.repeat&&['k','d','c','a'].includes(e.key))add(({k:'Kill',d:'Death',c:'Clutch',a:'Ace'} as Record<string,string>)[e.key])
@@ -75,10 +104,18 @@ function Review({vod}:{vod:Vod}){
  }
  return <div className="grid"><section>
  <div className="viewer">{demo?<div className="demo">
- <div className="rings"/><div className="tag">SAMPLE DATA • NO VIDEO</div>
+ <div className="rings"><div style={{transform:"rotate("+t*6+"deg)"}}/></div><div className="tag">PRACTICE  /  SAMPLE DATA</div>
  <Crosshair size={44} strokeWidth={1.2}/><strong>{[...marks].reverse().find(m=>m.time<=t)?.kind??'Ready'}</strong>
  <span>Try a marker or press K to add a kill</span></div>:
- <video ref={video} src={convertFileSrc(vod.path)} onLoadedMetadata={e=>duration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)} onTimeUpdate={e=>time(e.currentTarget.currentTime)} onPlay={()=>play(true)} onPause={()=>play(false)} muted={mute} onClick={toggle} onError={()=>msg('Could not play this file. Finish recording and use H.264 MP4.')}/>}</div>
+ <video ref={video} src={convertFileSrc(vod.path)} onLoadedMetadata={e=>{
+ const el=e.currentTarget, resume=Number(localStorage.getItem('position:'+key))
+ duration(Number.isFinite(el.duration)?el.duration:0)
+ if(resume>0&&resume<el.duration-2)el.currentTime=resume
+}} onTimeUpdate={e=>{
+ const now=e.currentTarget.currentTime
+ time(now)
+ if(Math.floor(now)!==Math.floor(t))localStorage.setItem('position:'+key,String(Math.floor(now)))
+}} onPlay={()=>play(true)} onPause={()=>play(false)} muted={mute} onClick={toggle} onError={()=>msg('Could not play this file. Finish recording and use H.264 MP4.')}/>}</div>
  <div className="controls"><button className="primary" disabled={!d} title="Play / pause (Space)" onClick={toggle}>{playing?<Pause/>:<Play/>}</button>
  <button title="Back 5 seconds" onClick={()=>seek(t-5)}><RotateCcw/></button><button title="Forward 5 seconds" onClick={()=>seek(t+5)}><RotateCw/></button>
  <b>{clock(t)} <span>/ {clock(d)}</span></b><div className="grow"/>
