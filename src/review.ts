@@ -33,13 +33,9 @@ export function csv(marks: Mark[]): string {
   return ['Seconds,Event,Favorite,Note', ...rows, ''].join('\r\n')
 }
 
-const rate = '<rate><timebase>60</timebase><ntsc>FALSE</ntsc></rate>'
-const timecode = '<timecode>' + rate + '<string>00:00:00:00</string><frame>0</frame><displayformat>NDF</displayformat></timecode>'
-const video = '<samplecharacteristics>' + rate + '<width>1920</width><height>1080</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics>'
-const audio = '<samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>'
 const frame = (time: number) => Math.round(time * 60)
 
-// FCP7 interchange for the 1080p60 OBS profile. The source has one stereo mix.
+// FCPXML 1.9 for the 1080p60 OBS profile. The source has one stereo mix.
 export function xml(marks: Mark[], duration: number, path: string): string {
   const cuts = ranges(marks, duration)
   if (!cuts.length || frame(duration) < 1) throw new Error('Select a favorite within the recording first.')
@@ -54,52 +50,54 @@ function sourceInfo(path:string,duration:number,id:string) {
   const url = 'file:///' + local.slice(0, 3) + local.slice(3).split('/').map(encodeURIComponent).join('/')
   const name = local.slice(local.lastIndexOf('/') + 1)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const source = '<name>' + name + '</name><duration>' + frame(duration) + '</duration>' + rate
-  const file = '<file id="'+id+'">' + source + '<pathurl>' + url + '</pathurl>' + timecode +
-    '<media><video>' + video + '</video><audio>' + audio + '<channelcount>2</channelcount></audio></media></file>'
-
-  return {file,source,id}
+    .replace(/"/g, '&quot;')
+  const asset = `<asset id="${id}" name="${name}" start="0s" duration="${frame(duration)}/60s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+      <media-rep kind="original-media" src="${url}"/>
+    </asset>`
+  return {asset,name,id}
 }
 
-// Keep the user's selection order and manual cut boundaries, even across VODs.
+// One asset-clip keeps picture and audio together. A single channel source
+// maps both input channels in order so Resolve can use one stereo track.
 export function clipXml(cuts:Cut[]):string {
   if (!cuts.length) throw Error('Select at least one highlight.')
   const sources=new Map<string,ReturnType<typeof sourceInfo>>()
-  const tracks = [
-    { kind: 'video', index: 1, items: '' },
-    { kind: 'audio', index: 1, items: '' },
-    { kind: 'audio', index: 2, items: '' },
-  ]
-  let cursor = 0
-  cuts.forEach(({ start, end, duration, path }, i) => {
-    if(![start,end,duration].every(Number.isFinite)||start<0||end>duration||frame(end)<=frame(start))
+  const items:string[]=[]
+  let cursor=0
+  for (const {start,end,duration,path} of cuts) {
+    const from=frame(start), length=frame(end)-from
+    if(![start,end,duration].every(Number.isFinite)||start<0||end>duration||length<=0)
       throw Error('Invalid highlight boundaries.')
-    const first=!sources.has(path)
-    if(first)sources.set(path,sourceInfo(path,duration,'source-'+(sources.size+1)))
-    const src=sources.get(path)!
-    const from = frame(start)
-    const to = frame(end)
-    const next = cursor + to - from
-    const id = (track: number) => 'cut-' + (i + 1) + '-' + track
-    const links = tracks.map(({ kind, index }, t) =>
-      '<link><linkclipref>' + id(t) + '</linkclipref><mediatype>' + kind + '</mediatype>' +
-      '<trackindex>' + index + '</trackindex><clipindex>' + (i + 1) + '</clipindex>' +
-      (kind === 'audio' ? '<groupindex>1</groupindex>' : '') + '</link>').join('')
-    tracks.forEach((track, t) => {
-      track.items += '<clipitem id="' + id(t) + '">' + src.source +
-        '<start>' + cursor + '</start><end>' + next + '</end><in>' + from + '</in><out>' + to + '</out>' +
-        (first && t === 0 ? src.file : '<file id="'+src.id+'"/>') +
-        '<sourcetrack><mediatype>' + track.kind + '</mediatype><trackindex>' + track.index +
-        '</trackindex></sourcetrack>' + links + '</clipitem>\n'
-    })
-    cursor = next
-  })
-  const track = (i: number) => '<track>' + tracks[i].items + '</track>'
-  return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="5">\n' +
-    '<sequence id="highlights"><name>Highlights</name><duration>' + cursor + '</duration>' + rate + timecode +
-    '<media><video><format>' + video + '</format>' + track(0) + '</video>' +
-    '<audio><numOutputChannels>2</numOutputChannels><format>' + audio + '</format>' +
-    track(1) + track(2) + '</audio></media></sequence></xmeml>\n'
+    let src=sources.get(path)
+    if(!src){
+      src=sourceInfo(path,duration,'r'+(sources.size+2))
+      sources.set(path,src)
+    }
+    items.push(`<asset-clip ref="${src.id}" name="${src.name}" offset="${cursor}/60s" start="${from}/60s" duration="${length}/60s" format="r1">
+            <audio-channel-source srcCh="1, 2" role="dialogue"/>
+          </asset-clip>`)
+    cursor+=length
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.9">
+  <resources>
+    <format id="r1" name="FFVideoFormat1080p60" frameDuration="1/60s" width="1920" height="1080" colorSpace="1-1-1 (Rec. 709)"/>
+    ${Array.from(sources.values(),s=>s.asset).join('\n    ')}
+  </resources>
+  <library>
+    <event name="Roundcut">
+      <project name="Highlights">
+        <sequence format="r1" duration="${cursor}/60s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+          ${items.join('\n          ')}
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>
+`
 }
 
 // Only change the playback position. Exports and edits use the event time.

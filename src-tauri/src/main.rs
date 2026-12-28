@@ -79,7 +79,7 @@ fn valid_export_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
-    if !matches!(extension.to_ascii_lowercase().as_str(), "xml" | "csv")
+    if !matches!(extension.to_ascii_lowercase().as_str(), "xml" | "fcpxml" | "csv")
         || stem.trim_matches([' ', '.']).is_empty()
         || name.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
     {
@@ -149,6 +149,7 @@ mod tests {
         ] {
             assert!(!valid_export_name(name), "{name}");
         }
+        assert!(valid_export_name("Highlights.fcpxml"));
         assert!(valid_export_name("Match 02 - Ascent.2026.xml"));
     }
 

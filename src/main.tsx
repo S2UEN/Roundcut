@@ -267,7 +267,7 @@ function Review({vod,initial,prefs,saveClip,collections}:{vod:Vod,initial:Clip|n
  <input aria-label="Marker note" placeholder={'Note for '+clock(current.time)} value={current.note} onChange={e=>change(current,{note:e.target.value})}/><button title="Delete selected marker" onClick={()=>correct(current)}><Trash2/></button></div>}
  <footer><strong>{cuts.length} favorite clips · {clock(cuts.reduce((a,c)=>a+c.end-c.start,0))}</strong>
  <p>Stars merge overlapping 8s before / 4s after cuts.</p>
- <div className="row"><button className="primary" disabled={!cuts.length||demo} title={demo?'Requires a recording':'Experimental • 1080p60 stereo'} onClick={()=>save('xml')}><Download/>Resolve XML</button><button disabled={!marks.length} onClick={()=>save('csv')}>CSV</button></div></footer></aside>
+ <div className="row"><button className="primary" disabled={!cuts.length||demo} title={demo?'Requires a recording':'FCPXML • 1080p60 stereo'} onClick={()=>save('fcpxml')}><Download/>Resolve XML</button><button disabled={!marks.length} onClick={()=>save('csv')}>CSV</button></div></footer></aside>
  <div className="info" role="status">{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Select a marker to suggest a clip • I / O to trim • L to loop • Save clip to add it to Highlights')}</div></div>
 }
 const root=createRoot(document.getElementById('root')!)

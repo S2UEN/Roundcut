@@ -18,16 +18,18 @@ test('exports all marker notes in order, escaped for spreadsheets', () => {
   assert.equal(data, 'Seconds,Event,Favorite,Note\r\n2.125,"Kill",No,"one, ""two""\nthree"\r\n12.000,"Kill",Yes,"\'=CMD()"\r\n')
 })
 
-test('writes linked frame-accurate video and two audio tracks with one URL', () => {
+test('favorites export one stereo component per edit with frame-accurate boundaries', () => {
   const data = xml([mark(2.5), mark(20), mark(23)], 60, '\\\\?\\M:\\VOD\\A & B #é.mp4')
-  assert.match(data, /<pathurl>file:\/\/\/M:\/VOD\/A%20%26%20B%20%23%C3%A9.mp4<\/pathurl>/)
+  assert.match(data, /src="file:\/\/\/M:\/VOD\/A%20%26%20B%20%23%C3%A9.mp4"/)
   assert.match(data, /A &amp; B #é/)
-  assert.equal(data.match(/<pathurl>/g).length, 1)
-  assert.equal(data.match(/<clipitem /g).length, 6)
-  assert.equal(data.match(/<link>/g).length, 18)
-  assert.equal(data.match(/<start>0<\/start><end>390<\/end><in>0<\/in><out>390<\/out>/g).length, 3)
-  assert.equal(data.match(/<start>390<\/start><end>1290<\/end><in>720<\/in><out>1620<\/out>/g).length, 3)
-  assert.match(data, /<name>Highlights<\/name><duration>1290<\/duration>/)
+  assert.equal(data.match(/<media-rep /g).length, 1)
+  assert.match(data, /audioSources="1" audioChannels="2" audioRate="48000"/)
+  assert.match(data, /audioLayout="stereo" audioRate="48k"/)
+  assert.equal(data.match(/<audio-channel-source /g).length,2)
+  assert.equal(data.match(/srcCh="1, 2"/g).length,2)
+  assert.match(data, /offset="0\/60s" start="0\/60s" duration="390\/60s"/)
+  assert.match(data, /offset="390\/60s" start="720\/60s" duration="900\/60s"/)
+  assert.match(data, /<sequence .*duration="1290\/60s"/)
 })
 
 test('rejects empty timelines and missing drive paths', () => {
@@ -52,26 +54,18 @@ test('multi-source XML keeps manual cut order and reuses source references on al
     {...b, start:9.5, end:10},
     {...a, start:0, end:1/60},
   ])
-  assert.match(data, /<name>Highlights<\/name><duration>91<\/duration>/)
-  assert.deepEqual([...data.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map(m=>m[1]),
+  assert.match(data, /<sequence .*duration="91\/60s"/)
+  assert.deepEqual([...data.matchAll(/<media-rep .*?src="([^"]+)"/g)].map(m=>m[1]),
     ['file:///M:/VOD/A%20%26%20B.mp4', 'file:///M:/VOD/C.mp4'])
-  const items = [...data.matchAll(/<clipitem id="([^"]+)">([\s\S]*?)<\/clipitem>/g)]
-  assert.equal(items.length, 9)
-  const expected = [
-    ['A &amp; B.mp4', 7200, 0, 60, 4230, 4290, 'source-1'],
-    ['C.mp4', 600, 60, 90, 570, 600, 'source-2'],
-    ['A &amp; B.mp4', 7200, 90, 91, 0, 1, 'source-1'],
-  ]
-  for (const [i, [, id, body]] of items.entries()) {
-    const cut = i % 3
-    assert.equal(id, 'cut-' + (cut+1) + '-' + Math.floor(i/3))
-    const values = ['name','duration','start','end','in','out'].map(tag =>
-      body.match(new RegExp('<'+tag+'>([^<]+)</'+tag+'>'))[1])
-    assert.deepEqual([...values, body.match(/<file id="([^"]+)"/)[1]], expected[cut].map(String))
-    assert.equal(body.includes('<pathurl>'), i < 2)
-    assert.deepEqual([...body.matchAll(/<linkclipref>([^<]+)<\/linkclipref>/g)].map(m=>m[1]),
-      [0,1,2].map(t=>'cut-'+(cut+1)+'-'+t))
-  }
+  assert.match(data, /<asset id="r2" .*duration="7200\/60s"/)
+  assert.match(data, /<asset id="r3" .*duration="600\/60s"/)
+  const items = [...data.matchAll(/<asset-clip ref="([^"]+)" .*?offset="(\d+)\/60s" start="(\d+)\/60s" duration="(\d+)\/60s"/g)]
+  assert.deepEqual(items.map(m=>m.slice(1)),[
+    ['r2','0','4230','60'],
+    ['r3','60','570','30'],
+    ['r2','90','0','1'],
+  ])
+  assert.equal(data.match(/<audio-channel-source srcCh="1, 2"/g).length,3)
 })
 
 test('empty, out-of-bounds, and zero-frame selections cannot produce a timeline', () => {

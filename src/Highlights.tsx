@@ -47,7 +47,7 @@ export function Highlights({clips,update,open,available,lock}:Props){
    if(selected.some(c=>!available(c)))throw Error('A recording has changed or is offline. Refresh your library.')
    let saved:string[]
    if(mode==='xml'){
-     const path=await invoke<string>('save_export',{name:'Highlights-'+Date.now()+'.xml',content:clipXml(selected)})
+     const path=await invoke<string>('save_export',{name:'Highlights-'+Date.now()+'.fcpxml',content:clipXml(selected)})
      saved=selected.map(()=>path)
    }else{
      const onProgress=new Channel<number>(n=>tick(n))
@@ -70,7 +70,7 @@ export function Highlights({clips,update,open,available,lock}:Props){
  <b>{ids.length} selected · {selected.reduce((s,c)=>s+c.end-c.start,0).toFixed(1)}s</b><div className="grow"/>
  <select aria-label="Export mode" disabled={busy} value={mode} onChange={e=>choose(e.target.value)}><option value="precise">Precise MP4</option><option value="fast">Fast MP4</option><option value="xml">Resolve XML</option></select>
  <button className="primary" onClick={run} disabled={busy||!ids.length}><Download/>{busy?progress+'%':'Export selected'}</button></div>
- <p>{mode==='xml'?'One linked 1080p60 timeline in selection order. Keep your originals in place.':mode==='fast'?'Copies streams without re-encoding. Start times depend on keyframes.':'Re-encodes each selection with H.264 for precise cuts.'} · M:\VOD\Roundcut Exports</p>
+ <p>{mode==='xml'?'One 1080p60 stereo timeline (.fcpxml) in selection order. Keep your originals in place.':mode==='fast'?'Copies streams without re-encoding. Start times depend on keyframes.':'Re-encodes each selection with H.264 for precise cuts.'} · M:\VOD\Roundcut Exports</p>
  {status&&<div className="notice" role="status">{status}</div>}</div>
  {!visible.length&&<p>No clips match these filters.</p>}
  {visible.map(c=><div className="cliprow" key={c.id}>
