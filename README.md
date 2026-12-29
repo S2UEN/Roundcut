@@ -1,4 +1,4 @@
-# Roundcut • Windows preview 0.5.0-alpha.2
+# Roundcut • Windows preview 0.5.0-alpha.3
 
 ![Recording library](library.png)
 
@@ -13,9 +13,17 @@ Launch Roundcut.exe in the Roundcut directory. Keep WebView2Loader.dll beside it
 
 Switching libraries leaves recordings and highlights in place. Highlights from another folder appear offline until you select their original folder again. The app lists direct MP4 files only. Use ordinary local folders, avoiding network shares, symlinks and junctions. Outputs are saved in a **Roundcut Exports** subfolder of your selected library.
 
+## Review a match
+
+Open a finished 1080p recording and select **Analyze**. Choose **Analyze again** for recordings scanned with an earlier version. Keep the first buy phase and the result screen in the recording. Roundcut estimates the mode from the results banner. When it cannot recognize the banner, it can still label a match with detected rounds **Standard**, recognize the Team Deathmatch HUD, or show **Unknown**.
+
+For Swiftplay and Competitive, open **Rounds** to see the running score, round outcomes and your kills and deaths. Select a round in the list or hover over the player and click a round number. Playback starts when the barriers drop. The selected range includes three seconds after the point when available. Trim it or select **Save clip**. The **Markers** tab includes estimated match and round boundaries. Editing a boundary marker leaves the detected round breakdown intact.
+
+**Ace?** flags five or more kills in one round. **Clutch?** flags a won round where the HUD suggests you were the last teammate alive against at least one opponent. This includes post-plant wins after you die. Review these suggestions before publishing. Revives, spectating, missed deaths and obscured portraits can affect them.
+
 ## Multi-kills and player controls
 
-Open **Multi-kills** after analysis or choose a numbered badge in the Multi-kills lane. Each group uses a maximum gap of six seconds between adjacent kills. Adjust the gap in **Clip settings** without rescanning. Deaths and marked round or match boundaries reset grouping. Groups use both automatic and manual markers. A 5K in Team Deathmatch is a five-kill sequence. Competitive detection is outside this preview.
+Open **Multi-kills** after analysis or choose a numbered badge in the Multi-kills lane. For detected rounds, two or more kills in the same round form a group regardless of their spacing. For Team Deathmatch and footage without recognized rounds, consecutive kills group within six seconds of each other. Change this gap in **Clip settings** without rescanning. Deaths and marked boundaries reset these timed groups. Both methods include automatic and manual markers.
 
 Select a group for a suggested range from eight seconds before the first kill to four seconds after the last, using your clip settings. The bookmark button saves the suggested range immediately. Use **Save clip** for adjusted cuts. **MP4** exports the selected range directly as a precise H.264 clip to the HDD without requiring a saved highlight.
 
@@ -39,15 +47,15 @@ Use F for fullscreen, T for theater mode, M for mute and Escape to leave a viewi
 
 The desktop app stores markers, playback positions, analysis, settings and highlights in %LOCALAPPDATA%\local.roundcut.desktop\roundcut.sqlite. It imports earlier WebView2 data without overwriting existing SQLite rows and leaves the old data intact. Moving, renaming or modifying recordings can break links because each recording is identified by path and modification time. Export a CSV for a readable marker copy. CSV import is unavailable.
 
-## Detect kills and deaths
+## Detection and corrections
 
-Open a finished 1920 × 1080 Team Deathmatch MP4 and choose **Analyze**. You can cancel or return to the library without applying a partial scan. Results persist locally. Use the **Auto** filter to review detections. Select a marker to correct its type, move it to the playhead, or dismiss it. Reanalysis replaces unedited automatic markers while retaining manual markers, stars, notes and dismissed detections.
+You can cancel or return to the library without applying a partial scan. Results persist locally. Use the **Auto** filter to review detections. Select a marker to correct its type, move it to the playhead, or dismiss it. Reanalysis replaces unedited automatic markers while retaining manual markers, stars, notes and dismissed detections.
 
-The Rust detector examines a 540 × 220 section of the top-right kill feed at five samples per second. It follows the local player’s yellow tab as rows move up. Markers indicate when the feed changed, which can differ from the exact shot. Full-screen overlays, unusual HUD colors, cropped or stretched video, and fast feed changes may affect accuracy. The feature was calibrated on one Glitch recording. Other modes and layouts have not been validated.
+The Rust detector samples the kill feed, timer, score and agent portraits five times per second. It follows the local player’s yellow tab as rows move up. Feed changes can lag the shot. Testing covers one 1920 × 1080 recording each of Swiftplay, Competitive and Team Deathmatch. Use one match per file. Partial matches, overtime, overlays, unusual HUD colors, other languages, cropped or stretched video and rapid feed changes may affect detection.
 
 ## Development
 
-The React interface lives in src/main.tsx, timeline operations in src/review.ts, and local file access in src-tauri/src/main.rs. No online services are needed for review. The native scan in src-tauri/src/analysis.rs streams sampled RGB pixels directly to src-tauri/src/detect.rs. Put ffmpeg.exe and ffprobe.exe in a tools directory beside the executable. The local build uses Gyan FFmpeg Essentials 9.1 for Windows. Its tools and license are separate from the source tree.
+The React interface lives in src/main.tsx, timeline operations in src/review.ts, and local file access in src-tauri/src/main.rs. No online services are needed for review. The native scan in src-tauri/src/analysis.rs streams sampled RGB pixels to detect.rs, rounds.rs and match_hud.rs. Put ffmpeg.exe and ffprobe.exe in a tools directory beside the executable. The local build uses Gyan FFmpeg Essentials 9.1 for Windows. Its tools and license are separate from the source tree.
 
 Build the UI with Node 24 and npm ci, then npm run build. Run npm test. For the browser smoke test run node tests/smoke.mjs with BROWSER_EXE pointing to a Chromium browser. Run cargo test and cargo build from src-tauri with the Rust Windows toolchain. Build the frontend first because Cargo embeds dist. The local PowerShell toolchain configuration is machine-specific and excluded from Git.
 
@@ -60,7 +68,9 @@ cargo test --manifest-path src-tauri/Cargo.toml export::tests::local_vod -- --ig
 
 The export test writes two MP4s in the Roundcut Exports subfolder next to the test recording. To run the real playback check, set ROUNDCUT_MARKERS to a detector JSON file and run node tests/smoke.mjs with ROUNDCUT_VOD set. The browser uses mock desktop commands and local media.
 
-The analysis local_vod test prints a PREDICTIONS= line. Save the JSON array after the equals sign outside Git. Compare it against a manually reviewed CSV containing Seconds and Event columns with node tests/compare.mjs predictions.json reviewed.csv. Matching is one-to-one within one second by event type. Keep private video and marker files out of version control.
+The analysis local_vod test prints a REPORT= line with match details. For the reference Swiftplay and Competitive fixtures, save that JSON outside Git, set ROUNDCUT_ROUND_REPORT to its path and ROUNDCUT_ROUND_VOD to the corresponding video, then run node tests/smoke.mjs to verify scores, navigation and reload. The test expects the reference scoreboard totals.
+
+The same native test prints a PREDICTIONS= line. Save the JSON array after the equals sign outside Git. Compare it against a manually reviewed CSV containing Seconds and Event columns with node tests/compare.mjs predictions.json reviewed.csv. Matching is one-to-one within one second by event type. Keep private video and marker files out of version control.
 
 The optional native installer test downloads the actual pinned package into an isolated directory, checks both executable versions and cleans up afterward. Run `cargo test --manifest-path src-tauri/Cargo.toml live_download -- --ignored --nocapture` on Windows x64.
 

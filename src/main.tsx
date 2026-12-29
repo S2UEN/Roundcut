@@ -1,3 +1,5 @@
+import {RoundBar,Rounds} from './Rounds'
+import {summarize,type Round,type Match} from './match'
 import {Setup,type ToolsStatus} from './Setup'
 import {Settings as Gear} from 'lucide-react'
 import {useMemo} from 'react'
@@ -108,7 +110,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   const stored:Mark[]=JSON.parse(store.get(key)??'[]')
   return stored.filter(m=>m&&typeof m.id==='string'&&Number.isFinite(m.time)).sort((a,b)=>a.time-b.time)
  })
- const [analysis,saveAnalysis]=useState<{complete:boolean,dismissed:Pick<Mark,'kind'|'time'>[]}>(()=>{
+ const [analysis,saveAnalysis]=useState<{complete:boolean,match?:Match,dismissed:Pick<Mark,'kind'|'time'>[]}>(()=>{
   if(!demo){
    const saved=store.get('analysis:'+key)
    if(saved)return JSON.parse(saved)
@@ -121,7 +123,21 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  const [editing,edit]=useState(initial),[draft,details]=useState<Clip|null>(null)
  const {wide,full,volume,mute,changeVolume,toggleSound,toggleFull,toggleWide}=usePlayer(video,msg)
  const [multi,showMulti]=useState(false),[progress,tick]=useState<number|null>(null)
- const groups=useMemo(()=>chains(marks,prefs.gap),[marks,prefs.gap])
+ const [roundView,showRounds]=useState(!!analysis.match?.rounds.length)
+ const summary=useMemo(()=>summarize(analysis.match,marks),[analysis.match,marks])
+ const {rounds}=summary
+ const mode=analysis.match?.mode??'Standard'
+ const groups=useMemo(()=>rounds.length?summary.groups:chains(marks,prefs.gap),[summary,rounds,marks,prefs.gap])
+ function jumpRound(r:Round){
+  if(!d)return
+  showRounds(true);showMulti(false);choose('round-'+r.number);edit(null);repeat(false)
+  rangeSet({start:r.live,end:Math.min(d,r.end+3)})
+  seek(r.live)
+  msg('Round '+r.number+' · '+(r.won?'Won':'Lost')+' · Live play selected. Ace and clutch suggestions need review.')
+ }
+ const pickedRound=rounds.find(r=>chosen==='round-'+r.number)
+ const roundName=pickedRound?mode+' R'+pickedRound.number+' · '+(pickedRound.won?'Won':'Lost'):undefined
+ const roundProps={rounds,mode,marks,time:t,jump:jumpRound}
  const group=groups.find(c=>c.id===chosen)
  const lastGroup=useRef(group)
  useEffect(()=>{
@@ -141,11 +157,11 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
    if(metadata!==analysis)store.set('analysis:'+key,JSON.stringify(metadata))
   }catch{msg('Local save failed. Export a CSV before leaving.')}
  }
- function applyHits(hits:Detection[]){
+ function applyHits(hits:Detection[],match?:Match){
   const merged=mergeDetections(marks,hits,analysis.dismissed)
   if(!merged.some(m=>m.id===chosen)){if(group)clearRange();choose('')}
-  by('All')
-  update(merged,{...analysis,complete:true},hits.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
+  by('All');showMulti(false);showRounds(!!match?.rounds.length)
+  update(merged,{...analysis,complete:true,match},match?.rounds.length?match.mode+' · '+match.rounds.length+' rounds · Click a round to select live play. Ace and clutch labels are estimates.':hits.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
  }
  function correct(m:Mark,patch?:Partial<Mark>){
   const metadata=automatic(m)?{...analysis,dismissed:[...analysis.dismissed,{kind:m.kind,time:m.time}]}:analysis
@@ -165,7 +181,8 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   if(video.current&&d)video.current.currentTime=pos
  }
  function bounds(c:Chain){
-  return {start:Math.max(0,c.time-prefs.before),end:Math.min(d,c.last+prefs.after)}
+  const r=rounds.find(r=>r.number===c.round)
+  return {start:Math.max(r?.start??0,c.time-prefs.before),end:Math.min(d,c.last+prefs.after,r?Math.max(r.end+3,c.last):d)}
  }
  function saved(c:Chain){
   const cut=bounds(c)
@@ -173,12 +190,12 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  }
  function jumpChain(c:Chain){
   if(!d)return
-  choose(c.id);showMulti(true);edit(saved(c)??null);repeat(false);msg('')
+  choose(c.id);showRounds(false);showMulti(true);edit(saved(c)??null);repeat(false);msg('')
   rangeSet(bounds(c));seek(c.time-prefs.preRoll)
  }
  function chainClip(c:Chain):Clip{
   const kind=c.count+'K'
-  return {id:'',name:kind+' '+stamp(c.time),kind,weapon:'',tags:'multi-kill',collection:'',notes:'',rating:0,published:false,exported:'',path:vod.path,modified:vod.modified,duration:d,...bounds(c)}
+  return {id:'',name:(c.round?'R'+c.round+' ':'')+kind+' '+stamp(c.time),kind,weapon:'',tags:'multi-kill',collection:'',notes:'',rating:0,published:false,exported:'',path:vod.path,modified:vod.modified,duration:d,...bounds(c)}
  }
  function keep(c:Chain){
   if(!d||demo||saved(c))return
@@ -190,7 +207,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  async function exportRange(){
   if(needsTools){openSetup();return}
   if(!range||demo||progress!==null||!valid(range.start,range.end,d))return
-  const name=editing?.name??(group?chainClip(group).name:(current?.kind??'Highlight')+' '+stamp(range.start))
+  const name=editing?.name??roundName??(group?chainClip(group).name:(current?.kind??'Highlight')+' '+stamp(range.start))
   tick(0);lock(true);msg('')
   try{
    const file=await quickExport(vod.path,name,range.start,range.end,tick)
@@ -205,7 +222,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  function clearRange(){rangeSet(null);edit(null);repeat(false)}
  function jump(m:Mark,exact:boolean){
   if(!d)return
-  showMulti(false);choose(m.id);edit(null);repeat(false);msg('')
+  showRounds(false);showMulti(false);choose(m.id);edit(null);repeat(false);msg('')
   rangeSet(suggest(m.time,d,prefs))
   seek(exact?m.time:reviewTime(m,prefs.preRoll))
  }
@@ -248,7 +265,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  function prepare(){
   if(!range||demo||!valid(range.start,range.end,d))return
   pause()
-  const base=editing??(group?chainClip(group):undefined)??{id:'',name:(current?.kind??'Highlight')+' '+stamp(current?.time??range.start),weapon:'',kind:current?.kind??'',tags:'',notes:current?.note??'',collection:'',rating:0,published:false,exported:''}
+  const base=editing??(group?chainClip(group):undefined)??{id:'',name:roundName??(current?.kind??'Highlight')+' '+stamp(current?.time??range.start),weapon:'',kind:pickedRound?'Round':current?.kind??'',tags:'',notes:current?.note??'',collection:'',rating:0,published:false,exported:''}
   const changed=editing&&(editing.start!==range.start||editing.end!==range.end)
   details({...base,path:vod.path,modified:vod.modified,duration:d,start:range.start,end:range.end,...(changed?{exported:'',published:false}:{})})
  }
@@ -281,7 +298,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  function add(kind:string){
   if(!d)return
   const mark={id:crypto.randomUUID(),kind,time:video.current?.currentTime??t,note:'',favorite:false}
-  update([...marks,mark]);showMulti(false);choose(mark.id);edit(null);repeat(false);rangeSet(suggest(mark.time,d,prefs));by('All')
+  update([...marks,mark]);showRounds(false);showMulti(false);choose(mark.id);edit(null);repeat(false);rangeSet(suggest(mark.time,d,prefs));by('All')
  }
  useEffect(()=>{
   function onKey(e:KeyboardEvent){
@@ -319,7 +336,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   }catch(e){msg(String(e))}
  }
  return <div className={'grid'+(wide?' theater':'')+(full?' fullscreen':'')}><section>
- <div className="viewer">{demo?<div className="demo">
+ <div className="viewer">{!!rounds.length&&<RoundBar {...roundProps}/>}{demo?<div className="demo">
  <div className="rings"><div style={{transform:"rotate("+t*6+"deg)"}}/></div><div className="tag">PRACTICE  /  SAMPLE DATA</div>
  <Crosshair size={44} strokeWidth={1.2}/><strong>{[...marks].reverse().find(m=>m.time<=t)?.kind??'Ready'}</strong>
  <span>Try a marker or press {keyLabel('kill')} to add a kill</span></div>:
@@ -359,16 +376,17 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  </section>
  <aside>
  {!demo&&needsTools&&<div className="analysis"><div><b>Automatic detection</b><small>FFmpeg required</small></div><button onClick={openSetup}>Set up FFmpeg</button></div>}
- {!demo&&!needsTools&&<Analysis path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
+ {!demo&&!needsTools&&<Analysis mode={analysis.match?.mode} path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
  <div className="review-tabs">
- <button aria-pressed={!multi} onClick={()=>showMulti(false)}>Markers <b>{visible.length}</b></button>
- <button aria-pressed={multi} onClick={()=>showMulti(true)}>Multi-kills <b>{groups.length}</b></button></div>
- {multi?<div className="chain-gap">Up to {prefs.gap}s between kills</div>:<div className="marker-filter"><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>}
- {multi?<ChainList chains={groups} chosen={chosen} jump={jumpChain} save={keep} saved={c=>!!saved(c)} disabled={!d||demo}/>:<div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
+ <button aria-pressed={!multi&&!roundView} onClick={()=>{showRounds(false);showMulti(false)}}>Markers <b>{visible.length}</b></button>
+ <button aria-pressed={multi} onClick={()=>{showRounds(false);showMulti(true)}}>Multi-kills <b>{groups.length}</b></button>
+ {!!rounds.length&&<button aria-pressed={roundView} onClick={()=>{showRounds(true);showMulti(false)}}>Rounds <b>{rounds.length}</b></button>}</div>
+ {roundView?null:multi?<div className="chain-gap">{rounds.length?'All kills in the same round':'Up to '+prefs.gap+'s between kills'}</div>:<div className="marker-filter"><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>}
+ {roundView?<Rounds {...roundProps}/>:multi?<ChainList chains={groups} chosen={chosen} jump={jumpChain} save={keep} saved={c=>!!saved(c)} disabled={!d||demo}/>:<div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
  <button className="jump" {...markerProps(m)}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b>{m.kind}{automatic(m)&&<small>Auto</small>}</button>
  <button className={m.favorite?'star':''} title="Toggle favorite" onClick={()=>change(m,{favorite:!m.favorite})}><Star fill={m.favorite?'currentColor':'none'}/></button></div>)}
  {!visible.length&&<p>No markers here yet.</p>}</div>}
- {!multi&&current&&<div className="row edit">
+ {!multi&&!roundView&&current&&<div className="row edit">
  {!demo&&<div className="correction">
  <select aria-label="Selected marker type" value={current.kind} onChange={e=>correct(current,{kind:e.target.value})}>{Object.keys(colors).map(k=><option key={k}>{k}</option>)}</select>
  <button disabled={!d} title="Move marker to current playback position" onClick={()=>correct(current,{time:video.current?.currentTime??t})}><Timer/>Set time</button>

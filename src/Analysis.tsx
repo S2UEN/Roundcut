@@ -3,14 +3,15 @@ import {Channel, invoke} from '@tauri-apps/api/core'
 import {ScanLine} from 'lucide-react'
 import type {Mark} from './review'
 
-export type Detection = {time:number, kind:'Kill'|'Death'}
+import {splitReport,type Report,type Hit as Detection,type Match} from './match'
+export type {Hit as Detection} from './match'
 type Point = Pick<Mark,'kind'|'time'>
 export const automatic = (m:Mark) => m.id.startsWith('auto-')
 
 // Match one-to-one so a single correction never suppresses an entire burst.
 // Reserve the closest detections first, including those explicitly dismissed.
 export function mergeDetections(marks:Mark[], hits:Detection[], dismissed:Point[]):Mark[] {
-  if (!Array.isArray(hits) || hits.some(h=>!Number.isFinite(h.time) || h.time<0 || !['Kill','Death'].includes(h.kind))) {
+  if (!Array.isArray(hits) || hits.some(h=>!Number.isFinite(h.time) || h.time<0 || !['Kill','Death','Round','Match start','Match end'].includes(h.kind))) {
     throw new Error('Invalid detector output. Your markers were kept.')
   }
   const keep = marks.filter(m=>!automatic(m) || m.favorite || m.note)
@@ -36,11 +37,12 @@ type Props = {
   path:string
   complete:boolean
   marks:Mark[]
-  apply:(hits:Detection[])=>void
+  mode?:string
+  apply:(hits:Detection[],match?:Match)=>void
   message:(text:string)=>void
 }
 
-export function Analysis({path,complete,marks,apply,message}:Props){
+export function Analysis({path,mode,complete,marks,apply,message}:Props){
   const [progress,setProgress]=useState<number|null>(null)
   const [stopping,setStopping]=useState(false)
   const job=useRef<{jobId:string,canceled:boolean}|null>(null)
@@ -64,8 +66,9 @@ export function Analysis({path,complete,marks,apply,message}:Props){
         if(job.current===active&&!active.canceled&&Number.isFinite(n))
           setProgress(Math.max(0,Math.min(100,Math.floor(n))))
       })
-      const hits=await invoke<Detection[]>('analyze_vod',{path,jobId:active.jobId,onProgress})
-      if(job.current===active&&!active.canceled)latest.current(hits)
+      const result=await invoke<Report|Detection[]>('analyze_vod',{path,jobId:active.jobId,onProgress})
+      const {hits,match}=splitReport(result)
+      if(job.current===active&&!active.canceled)latest.current(hits,match)
     }catch(error){
       if(job.current===active&&!active.canceled)message('Analysis failed. '+String(error))
     }finally{
@@ -96,9 +99,9 @@ export function Analysis({path,complete,marks,apply,message}:Props){
   return <div className="analysis">
     {progress===null?<><div>
       <b>{complete?kills+' kills · '+deaths+' deaths':'Kills & deaths'}</b>
-      <small>1080p TDM · Experimental</small>
+      <small>{mode??'1080p · Feed & rounds'}</small>
     </div>
-    <button title="Scan locally for kills and deaths. Manual markers, notes and stars are kept." onClick={start}>
+    <button title="Scan locally for rounds, kills and deaths. Manual markers, notes and stars are kept." onClick={start}>
       <ScanLine/>{complete?'Analyze again':'Analyze'}
     </button></>:<>
       <div><b>{stopping?'Stopping…':'Analyzing · '+progress+'%'}</b>

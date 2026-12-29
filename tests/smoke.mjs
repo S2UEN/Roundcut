@@ -363,11 +363,8 @@ try{
  console.log('FFmpeg installer opt-in, progress, retry and persistence passed')
  await p.getByTitle('Beta.mp4').waitFor()
  console.log('Folder selection, offline clips, path-aware XML and FFmpeg setup passed')
- if(process.env.ROUNDCUT_VOD){
-   // Local recording and precomputed detector output stay on this computer.
-   const events=JSON.parse(await readFile(process.env.ROUNDCUT_MARKERS||'node_modules/.vodtest/actual.json','utf8'))
-   const hit=events.find(e=>e.kind==='Kill'&&e.time===209)??events.find(e=>e.kind==='Kill'&&e.time>=8)
-   assert.ok(hit,'Expected a kill with room for the full lead-in')
+ // Local recordings and precomputed detector output stay on this computer.
+ async function openLocalRecording(path,report){
    p.setDefaultTimeout(15000)
    await p.getByRole('button',{name:/^Recordings/}).click()
    await p.evaluate(()=>{
@@ -377,15 +374,22 @@ try{
      document.body.append(picker)
    })
    const picker=p.locator('input[type=file][hidden]')
-   await picker.setInputFiles(process.env.ROUNDCUT_VOD)
-   await picker.evaluate((el,events)=>{
+   await picker.setInputFiles(path)
+   await picker.evaluate((el,report)=>{
      const source=URL.createObjectURL(el.files[0])
      window.__TAURI_INTERNALS__.convertFileSrc=()=>source
-     window.detections=events
+     window.detections=report
      el.remove()
-   },events)
+   },report)
    await p.getByTitle('Beta.mp4').click()
    await p.waitForFunction(()=>document.querySelector('video:not([aria-hidden])')?.videoWidth>0)
+ }
+ if(process.env.ROUNDCUT_VOD){
+   const report=JSON.parse((await readFile(process.env.ROUNDCUT_MARKERS||'node_modules/.vodtest/actual.json','utf8')).replace(/^\uFEFF/,''))
+   const events=Array.isArray(report)?report:report.events
+   const hit=events.find(e=>e.kind==='Kill'&&e.time===209)??events.find(e=>e.kind==='Kill'&&e.time>=8)
+   assert.ok(hit,'Expected a kill with room for the full lead-in')
+   await openLocalRecording(process.env.ROUNDCUT_VOD,report)
    await analyze.click()
    await again.waitFor()
    assert.equal(await p.locator('.jump').count(),events.length)
@@ -467,6 +471,88 @@ try{
      assert.equal(await p.locator('.cliprow').filter({hasText:'5K'}).count(),1)
    }
    console.log('Local VOD passed',duration,'seconds,',events.length,'events, kill at',hit.time)
+ }
+ const {ROUNDCUT_ROUND_VOD:roundFile,ROUNDCUT_ROUND_REPORT:reportFile}=process.env
+ if(roundFile||reportFile){
+   assert.ok(roundFile&&reportFile,'Provide both ROUNDCUT_ROUND_VOD and ROUNDCUT_ROUND_REPORT')
+   const report=JSON.parse((await readFile(reportFile,'utf8')).replace(/^\uFEFF/,''))
+   const {rounds,mode,events}=report
+   // Independent reference totals from the two post-match scoreboards.
+   const expected={
+     swiftplay:{rounds:8,wins:3,kills:7,deaths:8},
+     competitive:{rounds:24,wins:13,kills:24,deaths:15},
+   }[mode.toLowerCase()]
+   assert.ok(expected,'Unexpected match mode '+mode)
+   assert.equal(rounds.length,expected.rounds)
+   assert.equal(rounds.filter(r=>r.won).length,expected.wins)
+   assert.equal(events.filter(m=>m.kind==='Kill').length,expected.kills)
+   assert.equal(events.filter(m=>m.kind==='Death').length,expected.deaths)
+   // Start this fixture with a fresh mock database even when TDM ran above.
+   await p.evaluate(()=>sessionStorage.removeItem('mock-db'))
+   await p.reload()
+   await openLocalRecording(roundFile,report)
+   const duration=await p.locator('.viewer video').evaluate(v=>v.duration)
+   rounds.forEach((r,i)=>{
+     assert.equal(r.number,i+1)
+     assert.ok(r.start>=0&&r.start<=r.live&&r.live<r.end&&r.end<=duration,'Round '+r.number+' times')
+     if(i)assert.ok(r.start>rounds[i-1].live)
+   })
+   await analyze.click()
+   await again.waitFor()
+   const rows=p.locator('.round-jump'),chips=p.locator('.round-chip')
+   async function verifyRounds(){
+     await rows.first().waitFor()
+     assert.equal(await rows.count(),expected.rounds)
+     assert.equal(await chips.count(),expected.rounds)
+     assert.equal(await p.locator('.round-summary b').innerText(),expected.wins+'–'+(expected.rounds-expected.wins))
+     const labels=await rows.evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-label')))
+     let kills=0,deaths=0,groups=0
+     for(const [i,label] of labels.entries()){
+       assert.ok(label.startsWith('Round '+(i+1)+' · '+(rounds[i].won?'Won':'Lost')))
+       const [,k,d]=label.match(/(\d+)K \/ (\d+)D/)
+       kills+=Number(k)
+       deaths+=Number(d)
+       if(Number(k)>=2)groups++
+     }
+     assert.deepEqual([kills,deaths],[expected.kills,expected.deaths])
+     return groups
+   }
+   const groups=await verifyRounds()
+   await checkFit([...review,p.locator('.review-tabs'),p.locator('.round-list')],compact)
+   async function jumpToRound(i,overlay=false){
+     if(overlay)await p.locator('.viewer').hover()
+     await (overlay?chips:rows).nth(i).click()
+     await p.waitForFunction(t=>{
+       const v=document.querySelector('.viewer video')
+       return !v.seeking&&Math.abs(v.currentTime-t)<.1
+     },rounds[i].live)
+     assert.equal(await rows.nth(i).getAttribute('aria-current'),'true')
+     assert.equal(await chips.nth(i).getAttribute('aria-current'),'true')
+   }
+   await jumpToRound(0)
+   await p.getByRole('button',{name:'Save clip',exact:true}).click()
+   const details=p.getByRole('dialog',{name:'Highlight details'})
+   assert.equal(await details.getByLabel('Name',{exact:true}).inputValue(),mode+' R1 · Won')
+   await details.getByRole('button',{name:'Close'}).click()
+   if(mode==='Competitive'){
+     await jumpToRound(18)
+     assert.match(await rows.nth(18).getAttribute('aria-label'),/3K \/ 1D · Clutch candidate/)
+   }
+   await jumpToRound(Math.floor(rounds.length/2),true)
+   await jumpToRound(rounds.length-1)
+   await p.getByRole('button',{name:/^Multi-kills/}).click()
+   assert.equal(await p.locator('.chain-item').count(),groups)
+   await p.getByRole('button',{name:/^Markers/}).click()
+   for(const [kind,total] of [['Kill',expected.kills],['Death',expected.deaths]]){
+     await p.getByLabel('Filter markers').selectOption(kind)
+     assert.equal(await p.locator('.jump').count(),total)
+   }
+   await p.reload()
+   await openLocalRecording(roundFile,null)
+   await again.waitFor()
+   assert.equal(await verifyRounds(),groups)
+   await jumpToRound(1)
+   console.log(mode,'round navigation and reload passed',rounds.length,'rounds,',groups,'multi-kills,',expected.kills,'kills,',expected.deaths,'deaths')
  }
  assert.deepEqual(errors,[])
  console.log('Library, practice review, desktop/compact layouts and mocked analysis passed')

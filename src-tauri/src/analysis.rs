@@ -1,4 +1,4 @@
-use crate::detect::Detector;
+use crate::{detect::Detector, rounds::{RoundDetector,Round},match_hud::Hud};
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -11,6 +11,37 @@ use tauri::ipc::Channel;
 pub(crate) struct Event {
     time: f64,
     kind: &'static str,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct Report {
+    events:Vec<Event>,
+    rounds:Vec<Round>,
+    mode:&'static str,
+    solo:Vec<f64>,
+    start:Option<f64>,
+    end:Option<f64>,
+}
+
+struct Scan {
+    feed:Detector,
+    rounds:RoundDetector,
+    hud:Hud,
+}
+
+impl Scan {
+    fn finish(self)->Report {
+        let mut rounds=self.rounds.finish();
+        let mode=self.hud.mode(rounds.len());
+        if mode=="Team Deathmatch"{rounds.clear()}
+        let (start,end)=if mode=="Team Deathmatch"{self.hud.tdm_bounds()}else{
+            (rounds.first().map(|r|r.start),rounds.last().map(|r|r.end))
+        };
+        let events=self.feed.finish().into_iter().map(|(time,kill)| Event {
+            time,kind:if kill {"Kill"}else{"Death"}
+        }).collect();
+        Report{events,rounds,mode,solo:self.hud.solo,start,end}
+    }
 }
 
 // Serialize jobs even when a review is closed while decoding.
@@ -39,7 +70,7 @@ pub(crate) fn cancel_analysis(job_id: String) {
 #[tauri::command]
 pub(crate) async fn analyze_vod(
     path: String, job_id: String, on_progress: Channel<u8>
-) -> Result<Vec<Event>, String> {
+) -> Result<Report, String> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let lease = {
         let mut slot = ACTIVE.lock().unwrap();
@@ -97,19 +128,26 @@ impl Drop for Decoder {
 }
 
 fn analyze(dir:&Path, source:&Path, mut progress:impl FnMut(u8)->bool,
-           cancelled:&AtomicBool) -> Result<Vec<Event>,String> {
+           cancelled:&AtomicBool) -> Result<Report,String> {
     let before = std::fs::metadata(source).map_err(|e| e.to_string())?;
     let seconds = duration(dir,source)?;
     if !progress(0) {return Err("Analysis cancelled".into())}
     let mut decoder = Decoder(tool(dir,"ffmpeg.exe")
         .args(["-nostdin","-threads","6","-i"]).arg(source)
         .args(["-map","0:v:0","-an","-sn","-dn","-vf",
-            "fps=5:round=up,crop=540:220:1380:86","-pix_fmt","rgb24","-f","rawvideo","pipe:1"])
+            concat!("fps=5:round=up,split=3[a][b][c];",
+             "[a]crop=540:220:1380:86,pad=560:220:0:0[f];",
+             "[b]crop=400:94:760:0,pad=560:94:0:0[h];",
+             "[c]crop=1120:50:400:26,scale=560:24,format=rgb24[p];",
+             "[f][h][p]vstack=inputs=3,format=rgb24"),"-pix_fmt","rgb24","-f","rawvideo","pipe:1"])
         .stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|e|format!("Cannot start tools/ffmpeg.exe: {e}"))?);
     let mut pipe = decoder.0.stdout.take().ok_or("No decoder output")?;
-    let mut rgb = vec![0;540*220*3];
-    let mut detector = Detector::new();
+    // Stack the three small crops into one decoder pipe, without saving frames.
+    let mut rgb = vec![0;560*338*3];
+    let mut feed=vec![0;540*220*3];
+    let mut score=vec![0;400*94*3];
+    let mut scan=Scan{feed:Detector::new(),rounds:RoundDetector::new(),hud:Hud::default()};
     let mut frames = 0u64;
     let mut previous = 0;
     loop {
@@ -118,7 +156,17 @@ fn analyze(dir:&Path, source:&Path, mut progress:impl FnMut(u8)->bool,
         if n == 0 {break}
         pipe.read_exact(&mut rgb[n..]).map_err(|_|"Incomplete frame from decoder.")?;
         let t = frames as f64 / 5.;
-        detector.push(t,&rgb);
+        let (top,rest)=rgb.split_at(560*220*3);
+        let (middle,party)=rest.split_at(560*94*3);
+        for (src,dst) in top.chunks_exact(560*3).zip(feed.chunks_exact_mut(540*3)){
+            dst.copy_from_slice(&src[..540*3]);
+        }
+        for (src,dst) in middle.chunks_exact(560*3).zip(score.chunks_exact_mut(400*3)){
+            dst.copy_from_slice(&src[..400*3]);
+        }
+        scan.feed.push(t,&feed);
+        scan.rounds.push(t,&score);
+        scan.hud.push(t,&score,party);
         frames += 1;
         let pc = ((t/seconds*100.) as u8).min(99);
         if pc>previous {
@@ -135,9 +183,7 @@ fn analyze(dir:&Path, source:&Path, mut progress:impl FnMut(u8)->bool,
         return Err("Recording changed during analysis. Refresh and retry.".into());
     }
     if !progress(100) {return Err("Analysis cancelled".into())}
-    Ok(detector.finish().into_iter().map(|(time,kill)| Event {
-        time, kind:if kill {"Kill"}else{"Death"}
-    }).collect())
+    Ok(scan.finish())
 }
 
 #[cfg(test)]
@@ -151,14 +197,15 @@ mod tests {
         let source=PathBuf::from(std::env::var("ROUNDCUT_VOD").unwrap());
         let stop=AtomicBool::new(false);
         let mut last=0;
-        let events=analyze(&tools,&source,|n|{
+        let report=analyze(&tools,&source,|n|{
             assert!(n>=last);
             last=n;
             if n%10==0 {eprintln!("{n}%");}
             true
         },&stop).unwrap();
         assert_eq!(last,100);
-        let rows:Vec<_>=events.iter().map(|e|format!(r#"{{"time":{},"kind":"{}"}}"#,e.time,e.kind)).collect();
+        println!("REPORT={}",serde_json::to_string(&report).unwrap());
+        let rows:Vec<_>=report.events.iter().map(|e|format!(r#"{{"time":{},"kind":"{}"}}"#,e.time,e.kind)).collect();
         println!("PREDICTIONS=[{}]",rows.join(","));
     }
 

@@ -17,6 +17,7 @@ struct Track {
     first: f64,
     last: f64,
     hits: usize,
+    returns: usize,
 }
 
 #[derive(Default)]
@@ -28,6 +29,34 @@ fn yellow(frame: &[u8], x: usize, y: usize) -> bool {
     let p = 3 * (y * WIDTH + x);
     let (r, g, b) = (frame[p], frame[p + 1], frame[p + 2]);
     r.min(g) >= 174 && r.abs_diff(g) <= 31 && r.min(g).saturating_sub(b) >= 48
+}
+
+// Phoenix's Run It Back return carries the same yellow tab as a kill.
+// Look for its white ring and flame on a red disc at the victim boundary.
+// The icon slides horizontally with the width of the victim's name.
+fn phoenix_return(frame: &[u8], tab: Tab) -> bool {
+    if !tab.kill { return false; }
+    let y = 26 + tab.row * 39;
+    let pixel = |x: usize, y: usize| {
+        let i = 3 * (y * WIDTH + x);
+        (frame[i], frame[i + 1], frame[i + 2])
+    };
+    let white = |x, y| {
+        let (r, g, b) = pixel(x, y);
+        r.min(g).min(b) >= 190
+    };
+    let red = |x, y| {
+        let (r, g, b) = pixel(x, y);
+        r > 165 && r.saturating_sub(g.max(b)) > 60
+    };
+    (tab.x + 90..470).any(|x| {
+        white(x, y - 19) && white(x, y + 20) &&
+        white(x - 19, y) && white(x + 19, y) &&
+        white(x - 14, y - 13) && white(x + 14, y - 13) &&
+        white(x - 14, y + 14) && white(x + 14, y + 14) &&
+        red(x - 7, y - 8) && red(x, y - 8) && red(x + 7, y - 8) &&
+        white(x - 8, y + 2) && white(x + 8, y + 2) && white(x, y + 3)
+    })
 }
 
 fn find_tab(frame: &[u8], row: usize, kill: bool) -> Option<Tab> {
@@ -75,26 +104,48 @@ impl Detector {
                 let Some(tab) = find_tab(rgb, row, kill) else {
                     continue;
                 };
+                let returns = usize::from(phoenix_return(rgb, tab));
                 // Rows move only upward as the oldest entries expire. Match
                 // each track once per frame, tolerating short HUD occlusions.
+                // Prefer a fresh row over a fading five-second-old one.
+                // A lone row can last longer during match-end slow motion.
                 let candidate = self.tracks.iter_mut()
                     .filter(|a| a.last < t && t - a.last <= 0.85 && a.tab.kill == kill
                         && a.tab.row >= row && a.tab.x.abs_diff(tab.x) <= 5)
-                    .min_by_key(|a| a.tab.row - row);
+                    .min_by_key(|a| (t - a.first >= 5.0, a.tab.row - row));
                 if let Some(track) = candidate {
                     track.last = t;
                     track.tab = tab;
                     track.hits += 1;
+                    track.returns += returns;
                 } else {
-                    self.tracks.push(Track { tab, first: t, last: t, hits: 1 });
+                    self.tracks.push(Track { tab, first: t, last: t, hits: 1, returns });
                 }
             }
         }
     }
 
     pub fn finish(self) -> Vec<(f64, bool)> {
-        self.tracks.into_iter().filter(|track| track.hits >= 3)
-            .map(|track| (track.first, track.tab.kill)).collect()
+        let mut events = Vec::new();
+        let mut previous_death: Option<Track> = None;
+        for track in self.tracks.into_iter().filter(|tr| tr.hits >= 3 && tr.returns * 2 < tr.hits) {
+            if !track.tab.kill {
+                // A long flash can hide the entire feed and split one death
+                // across two tracks. Both fragments must fit inside one
+                // five-second feed lifetime. Overlapping rows are distinct.
+                if previous_death.as_ref().is_some_and(|old| {
+                    old.last < track.first && old.tab.row >= track.tab.row &&
+                    track.last - old.first <= 5.0
+                }) {
+                    continue;
+                }
+                events.push((track.first, false));
+                previous_death = Some(track);
+            } else {
+                events.push((track.first, true));
+            }
+        }
+        events
     }
 }
 #[cfg(test)]
@@ -142,6 +193,74 @@ mod tests {
             detector.push(tick as f64 / 5.0, image);
         }
         assert_eq!(detector.finish(), [(0.0, false)]);
+    }
+
+    #[test]
+    fn old_row_cannot_claim_a_similar_width_kill_five_seconds_later() {
+        let mut detector = Detector::new();
+        let first = frame(&[(0, 144, true)]);
+        let second = frame(&[(1, 140, true)]);
+        let shifted = frame(&[(0, 140, true)]);
+        for tick in 0..31 {
+            let image = match tick {
+                0..=24 => &first,
+                25 => &second,
+                _ => &shifted,
+            };
+            detector.push(tick as f64 / 5.0, image);
+        }
+        assert_eq!(detector.finish(), [(0.0, true), (5.0, true)]);
+    }
+
+    #[test]
+    fn slow_motion_does_not_split_a_lingering_row() {
+        let mut detector = Detector::new();
+        let image = frame(&[(0, 140, true)]);
+        for tick in 0..40 {
+            detector.push(tick as f64 / 5.0, &image);
+        }
+        assert_eq!(detector.finish(), [(0.0, true)]);
+    }
+
+    #[test]
+    fn flash_can_split_a_death_but_a_new_full_row_is_distinct() {
+        for (last_tick, expected) in [(24, 1), (42, 2)] {
+            let mut detector = Detector::new();
+            let death = frame(&[(2, 519, false)]);
+            let blank = frame(&[]);
+            let returned = frame(&[(0, 519, false)]);
+            for tick in 0..=last_tick {
+                let image = match tick {
+                    0..=11 => &death,
+                    12..=19 => &blank,
+                    _ => &returned,
+                };
+                detector.push(tick as f64 / 5.0, image);
+            }
+            assert_eq!(detector.finish().len(), expected);
+        }
+    }
+
+    #[test]
+    fn phoenix_return_does_not_hide_a_real_kill_in_the_next_row() {
+        let mut detector = Detector::new();
+        let mut image = frame(&[(1, 122, true), (2, 145, true)]);
+        // Synthetic red disc with a white outline and a three-pronged centre.
+        for y in 44usize..=86 {
+            for x in 329usize..=371 {
+                let dx = x.abs_diff(350);
+                let dy = y.abs_diff(65);
+                let squared = dx * dx + dy * dy;
+                let p = 3 * (y * WIDTH + x);
+                let white = (18*18..=21*21).contains(&squared)
+                    || ((dx < 3 || dx == 8) && (66..70).contains(&y));
+                image[p..p+3].copy_from_slice(if white { &[248; 3] } else { &[240, 88, 90] });
+            }
+        }
+        for tick in 0..5 {
+            detector.push(tick as f64 / 5.0, &image);
+        }
+        assert_eq!(detector.finish(), [(0.0, true)]);
     }
 
     #[test]

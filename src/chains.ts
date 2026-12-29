@@ -1,6 +1,6 @@
 import type {Mark} from './review'
 
-export type Chain = {id:string, time:number, last:number, count:number}
+export type Chain = {id:string, time:number, last:number, count:number, round?:number}
 
 // Group by the gap to the previous kill, not by total elapsed time.
 // Leave every marker intact so changing the gap never requires reanalysis.

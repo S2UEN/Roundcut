@@ -24,7 +24,7 @@ export function ChainList({chains,chosen,jump,save,saved,disabled}:Props) {
         <button className="chain-jump" aria-label={'Preview '+label} aria-current={active}
           title={stamp(chain.time)+' – '+stamp(chain.last)} onClick={()=>jump(chain)}>
           <strong>{chain.count}K</strong>
-          <span><b>{at}</b><small>{(chain.last-chain.time).toFixed(1)}s between first and last</small></span>
+          <span><b>{chain.round?'R'+chain.round+' · ':''}{at}</b><small>{(chain.last-chain.time).toFixed(1)}s between first and last</small></span>
         </button>
         <button className="chain-save" disabled={disabled||kept} onClick={()=>save(chain)}
           aria-label={kept?'Saved '+label:'Save '+label+' to Highlights'}

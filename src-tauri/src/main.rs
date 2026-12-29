@@ -5,6 +5,8 @@ mod library;
 mod tools;
 mod export;
 mod detect;
+mod rounds;
+mod match_hud;
 mod analysis;
 
 use std::{
