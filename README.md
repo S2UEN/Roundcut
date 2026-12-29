@@ -1,4 +1,4 @@
-# Roundcut • Windows preview 0.5.0-alpha.3
+# Roundcut • Windows preview 0.5.0-alpha.4
 
 ![Recording library](library.png)
 
@@ -20,6 +20,23 @@ Open a finished 1080p recording and select **Analyze**. Choose **Analyze again**
 For Swiftplay and Competitive, open **Rounds** to see the running score, round outcomes and your kills and deaths. Select a round in the list or hover over the player and click a round number. Playback starts when the barriers drop. The selected range includes three seconds after the point when available. Trim it or select **Save clip**. The **Markers** tab includes estimated match and round boundaries. Editing a boundary marker leaves the detected round breakdown intact.
 
 **Ace?** flags five or more kills in one round. **Clutch?** flags a won round where the HUD suggests you were the last teammate alive against at least one opponent. This includes post-plant wins after you die. Review these suggestions before publishing. Revives, spectating, missed deaths and obscured portraits can affect them.
+
+## Find the best moments
+
+1. Run **Analyze** or **Analyze again** on a finished recording. Open **Best** to see ranked, editable clip suggestions. Older scans still work, but weapon, headshot and opponent estimates require a new scan.
+2. Select a suggestion to jump to its start. The score breakdown appears below it. Use **Loop** to preview the cut. The bookmark saves the suggested range immediately. To adjust it first, drag the handles and use **Save clip**. Use **MP4** for a direct export.
+3. For a full round, open **Rounds**. For one range spanning all the kills in a round, use **Multi-kills**.
+
+The score ranks moments within the recording. A kill earns 18 points, then 15 for each additional kill through five. Rapid follow-ups add up to 16 points. Headshots add five each up to 15. Other bonuses include a starred marker, a fight from a longer multi-kill round, an ace or a clutch. A clutch earns 35 points plus five per estimated opponent. Scores stop at 100. The score is a sorting aid and does not measure detection confidence.
+
+**Rapid** uses the maximum gap between kills from **Clip settings**, six seconds by default. Deaths and boundaries break streaks. In round modes, overlapping clip windows stay together. A longer pause between fights creates separately editable parts when it also exceeds the streak gap. In Team Deathmatch, the streak gap controls splitting. The suggested clutch finish includes up to three seconds after the point, even for a post-plant win after death. Suggestions leave the source video unchanged.
+
+## Check detection details
+
+- A dot on a kill marker indicates a headshot. Hover for details or select **Markers → Headshots**. **HS** means headshot.
+- The detector recognizes eight kill-feed icons in this preview, including Vandal, Phantom, Guardian, Operator, Sheriff, Bandit, Headhunter and Tour de Force. Unclear readings can stay unknown. Other weapons can be marked manually. Choose a kill in **Markers** to correct its weapon or headshot status. A correction makes it a manual marker and updates the suggested clips. Previously saved highlights keep their original details.
+- **1v2 Clutch?** means the HUD indicated two opponents when the player became the last teammate alive. Opponent estimates range from one to five. An uncertain count is omitted. These suggestions and the weapon labels were calibrated on a small sample of 1080p recordings.
+- CSV includes Weapon and Headshot columns when details are available. Empty values mean unknown.
 
 ## Multi-kills and player controls
 
@@ -55,7 +72,7 @@ The Rust detector samples the kill feed, timer, score and agent portraits five t
 
 ## Development
 
-The React interface lives in src/main.tsx, timeline operations in src/review.ts, and local file access in src-tauri/src/main.rs. No online services are needed for review. The native scan in src-tauri/src/analysis.rs streams sampled RGB pixels to detect.rs, rounds.rs and match_hud.rs. Put ffmpeg.exe and ffprobe.exe in a tools directory beside the executable. The local build uses Gyan FFmpeg Essentials 9.1 for Windows. Its tools and license are separate from the source tree.
+The React interface lives in src/main.tsx, timeline operations in src/review.ts, and local file access in src-tauri/src/main.rs. No online services are needed for review. The native scan in src-tauri/src/analysis.rs streams sampled RGB pixels to detect.rs, feed_details.rs, rounds.rs and match_hud.rs. Put ffmpeg.exe and ffprobe.exe in a tools directory beside the executable. The local build uses Gyan FFmpeg Essentials 9.1 for Windows. Its tools and license are separate from the source tree.
 
 Build the UI with Node 24 and npm ci, then npm run build. Run npm test. For the browser smoke test run node tests/smoke.mjs with BROWSER_EXE pointing to a Chromium browser. Run cargo test and cargo build from src-tauri with the Rust Windows toolchain. Build the frontend first because Cargo embeds dist. The local PowerShell toolchain configuration is machine-specific and excluded from Git.
 
@@ -68,7 +85,7 @@ cargo test --manifest-path src-tauri/Cargo.toml export::tests::local_vod -- --ig
 
 The export test writes two MP4s in the Roundcut Exports subfolder next to the test recording. To run the real playback check, set ROUNDCUT_MARKERS to a detector JSON file and run node tests/smoke.mjs with ROUNDCUT_VOD set. The browser uses mock desktop commands and local media.
 
-The analysis local_vod test prints a REPORT= line with match details. For the reference Swiftplay and Competitive fixtures, save that JSON outside Git, set ROUNDCUT_ROUND_REPORT to its path and ROUNDCUT_ROUND_VOD to the corresponding video, then run node tests/smoke.mjs to verify scores, navigation and reload. The test expects the reference scoreboard totals.
+The analysis local_vod test prints a REPORT= line with match details. For the reference Swiftplay and Competitive fixtures, save that JSON outside Git, set ROUNDCUT_ROUND_REPORT to its path and ROUNDCUT_ROUND_VOD to the corresponding video, then run node tests/smoke.mjs to verify scores, navigation and reload. The test expects the reference scoreboard totals and, for detailed reports, the reviewed headshot totals. To check Team Deathmatch, set ROUNDCUT_VOD and point ROUNDCUT_MARKERS at its REPORT JSON. The browser test exercises the ranked suggestions and sends export requests to a mock backend.
 
 The same native test prints a PREDICTIONS= line. Save the JSON array after the equals sign outside Git. Compare it against a manually reviewed CSV containing Seconds and Event columns with node tests/compare.mjs predictions.json reviewed.csv. Matching is one-to-one within one second by event type. Keep private video and marker files out of version control.
 

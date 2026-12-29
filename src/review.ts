@@ -4,6 +4,12 @@ export type Mark = {
   kind: string
   note: string
   favorite: boolean
+  weapon?: string
+  headshot?: boolean
+}
+
+export function markerLabel(m:Mark,time:string) {
+  return [m.kind+' '+time,m.weapon,m.headshot&&'Headshot'].filter(Boolean).join(' · ')
 }
 
 export function ranges(marks: Mark[], duration: number): { start: number; end: number }[] {
@@ -28,9 +34,11 @@ function cell(value: string) {
 }
 
 export function csv(marks: Mark[]): string {
+  const detailed = marks.some(m => m.weapon || m.headshot != null)
   const rows = [...marks].sort((a, b) => a.time - b.time).map(m =>
-    [m.time.toFixed(3), cell(m.kind), m.favorite ? 'Yes' : 'No', cell(m.note)].join(','))
-  return ['Seconds,Event,Favorite,Note', ...rows, ''].join('\r\n')
+    [m.time.toFixed(3), cell(m.kind), m.favorite ? 'Yes' : 'No', cell(m.note),
+     ...(detailed ? [cell(m.weapon ?? ''), m.headshot == null ? '' : m.headshot ? 'Yes' : 'No'] : [])].join(','))
+  return ['Seconds,Event,Favorite,Note'+(detailed?',Weapon,Headshot':''), ...rows, ''].join('\r\n')
 }
 
 const frame = (time: number) => Math.round(time * 60)

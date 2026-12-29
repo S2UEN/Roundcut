@@ -22,6 +22,15 @@ test('a post-plant win counts when the last player dies after going solo',()=>{
  assert.equal(summarize(match,[kill(86),death(88)]).rounds[0].clutch,true)
 })
 
+test('clutch odds use the first solo window before death or remain unknown',()=>{
+ const marks=[kill(86),death(88)]
+ const solo=[3,80,82,89]
+ const first=counts=>summarize({...match,solo,opponents:counts},marks).rounds[0]
+ assert.equal(first([4,2,1,5]).opponents,2)
+ assert.equal(first([4,2,1,5]).clutchStart,80)
+ for(const counts of [undefined,[4,null,1],[4,0],[4,6],[4,1.5]])assert.equal(first(counts).opponents,undefined)
+})
+
 test('groups distant kills within a round without crossing into the next buy',()=>{
  const marks=[kill(155),kill(119),kill(46),kill(125),kill(101)]
  const result=summarize(match,marks)

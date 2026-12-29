@@ -18,6 +18,14 @@ test('exports all marker notes in order, escaped for spreadsheets', () => {
   assert.equal(data, 'Seconds,Event,Favorite,Note\r\n2.125,"Kill",No,"one, ""two""\nthree"\r\n12.000,"Kill",Yes,"\'=CMD()"\r\n')
 })
 
+test('CSV preserves unknown shot types and escapes weapon labels',()=>{
+ const data=csv([{...mark(12),weapon:'=Test',headshot:false},{...mark(3),headshot:true},mark(4)])
+ assert.match(data,/Note,Weapon,Headshot/)
+ assert.ok(data.includes(`12.000,"Kill",Yes,"","'=Test",No`))
+ assert.ok(data.includes('3.000,"Kill",Yes,"","",Yes'))
+ assert.ok(data.includes('4.000,"Kill",Yes,"","",\r\n'))
+})
+
 test('favorites export one stereo component per edit with frame-accurate boundaries', () => {
   const data = xml([mark(2.5), mark(20), mark(23)], 60, '\\\\?\\M:\\VOD\\A & B #é.mp4')
   assert.match(data, /src="file:\/\/\/M:\/VOD\/A%20%26%20B%20%23%C3%A9.mp4"/)

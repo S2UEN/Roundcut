@@ -384,6 +384,44 @@ try{
    await p.getByTitle('Beta.mp4').click()
    await p.waitForFunction(()=>document.querySelector('video:not([aria-hidden])')?.videoWidth>0)
  }
+ async function verifyBest(report){
+   const events=Array.isArray(report)?report:report.events
+   const hs=events.filter(m=>m.headshot).length
+   await p.getByRole('button',{name:'Best moments'}).click()
+   const rows=p.locator('.best-jump')
+   await rows.first().waitFor()
+   await checkFit([...review,p.locator('.review-tabs'),p.locator('.best-list'),rows.first()],compact)
+   const points=(await rows.locator('strong').allTextContents()).map(Number)
+   assert.ok(points.length>1&&points.every((n,i)=>n>0&&n<=100&&(!i||n<=points[i-1])))
+   const top=await rows.first().innerText()
+   if(report.mode==='Swiftplay')assert.match(top,/R8.*3K/)
+   if(report.mode==='Competitive'&&report.opponents)assert.match(top,/R19.*1v2 Clutch/)
+   if(report.mode==='Team Deathmatch')assert.match(top,/5K/)
+   await rows.first().click()
+   await p.locator('.best-reasons').waitFor()
+   const title=await rows.first().locator('b').innerText()
+   await p.getByRole('button',{name:'Save clip',exact:true}).click()
+   const details=p.getByRole('dialog',{name:'Highlight details'})
+   assert.equal(await details.getByLabel('Name',{exact:true}).inputValue(),title)
+   const weapon=await details.getByLabel('Weapon',{exact:true}).inputValue()
+   if(weapon)assert.ok(top.includes(weapon))
+   await details.getByRole('button',{name:'Close'}).click()
+   await p.getByTitle('Quick export to precise MP4').click()
+   const quick=await p.evaluate(()=>window.quick)
+   const cut=quick.clips[0]
+   assert.ok(cut.start>=0&&cut.end>cut.start)
+   if(report.mode==='Competitive')assert.ok(cut.start<1764&&cut.end>=1777)
+   await p.getByRole('button',{name:/^Markers/}).click()
+   await p.getByLabel('Filter markers').selectOption('Headshots')
+   assert.equal(await p.locator('.jump').count(),hs)
+   assert.equal(await p.locator('.tl-hs[title*="Headshot"]').count(),hs)
+   if(events.some(e=>e.weapon)){
+     assert.equal(hs,{'Swiftplay':3,'Competitive':9,'Team Deathmatch':18}[report.mode])
+     assert.equal(events.filter(e=>e.weapon).length,events.filter(e=>e.kind==='Kill').length)
+   }
+   await p.getByLabel('Filter markers').selectOption('All')
+   console.log('Ranked highlights passed',points.length,'picks,',hs,'headshots, top pick',title)
+ }
  if(process.env.ROUNDCUT_VOD){
    const report=JSON.parse((await readFile(process.env.ROUNDCUT_MARKERS||'node_modules/.vodtest/actual.json','utf8')).replace(/^\uFEFF/,''))
    const events=Array.isArray(report)?report:report.events
@@ -392,7 +430,8 @@ try{
    await openLocalRecording(process.env.ROUNDCUT_VOD,report)
    await analyze.click()
    await again.waitFor()
-   assert.equal(await p.locator('.jump').count(),events.length)
+   assert.equal(await p.locator('.jump').count(),events.length+Number(report.start!=null)+Number(report.end!=null))
+   await verifyBest(report)
    const player=p.locator('video:not([aria-hidden])')
    const duration=await player.evaluate(v=>v.duration)
    assert.ok(duration>Math.max(...events.map(e=>e.time)))
@@ -518,6 +557,12 @@ try{
      return groups
    }
    const groups=await verifyRounds()
+   await verifyBest(report)
+   await p.getByRole('button',{name:'Best moments'}).click()
+   const bookmark=p.locator('.best-save').first()
+   await bookmark.click()
+   assert.ok(await bookmark.isDisabled())
+   await p.getByRole('button',{name:/^Rounds/}).click()
    await checkFit([...review,p.locator('.review-tabs'),p.locator('.round-list')],compact)
    async function jumpToRound(i,overlay=false){
      if(overlay)await p.locator('.viewer').hover()
@@ -548,10 +593,28 @@ try{
      assert.equal(await p.locator('.jump').count(),total)
    }
    await p.reload()
-   await openLocalRecording(roundFile,null)
+   await openLocalRecording(roundFile,report)
    await again.waitFor()
    assert.equal(await verifyRounds(),groups)
+   await p.getByRole('button',{name:'Best moments'}).click()
+   assert.ok(await p.locator('.best-save').first().isDisabled(),'Saved pick survives reload')
+   await p.getByRole('button',{name:/^Rounds/}).click()
    await jumpToRound(1)
+   await p.getByRole('button',{name:/^Markers/}).click()
+   await p.locator('.jump').filter({hasText:'Kill'}).first().click()
+   const weapon=p.getByLabel('Kill weapon',{exact:true}),shot=p.getByLabel('Headshot',{exact:true})
+   await checkFit([weapon,shot,p.locator('.review-tabs')],compact)
+   const autoKill=events.find(e=>e.kind==='Kill')
+   assert.equal(await weapon.inputValue(),autoKill.weapon??'')
+   assert.equal(await shot.inputValue(),autoKill.headshot==null?'':String(autoKill.headshot))
+   await weapon.selectOption('Classic')
+   await shot.selectOption('true')
+   await again.click()
+   await again.waitFor()
+   await p.getByRole('button',{name:/^Markers/}).click()
+   await p.locator('.jump').filter({hasText:'Kill'}).first().click()
+   assert.equal(await weapon.inputValue(),'Classic')
+   assert.equal(await shot.inputValue(),'true')
    console.log(mode,'round navigation and reload passed',rounds.length,'rounds,',groups,'multi-kills,',expected.kills,'kills,',expected.deaths,'deaths')
  }
  assert.deepEqual(errors,[])

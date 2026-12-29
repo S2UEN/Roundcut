@@ -4,6 +4,8 @@
 //! from death, independently of agent, weapon and displayed name.
 const WIDTH: usize = 540;
 const HEIGHT: usize = 220;
+#[path = "feed_details.rs"]
+mod details;
 
 #[derive(Clone, Copy)]
 struct Tab {
@@ -18,6 +20,7 @@ struct Track {
     last: f64,
     hits: usize,
     returns: usize,
+    details: details::Votes,
 }
 
 #[derive(Default)]
@@ -118,14 +121,26 @@ impl Detector {
                     track.tab = tab;
                     track.hits += 1;
                     track.returns += returns;
+                    if kill && returns == 0 {
+                        track.details.observe(rgb, tab);
+                    }
                 } else {
-                    self.tracks.push(Track { tab, first: t, last: t, hits: 1, returns });
+                    let mut details = details::Votes::default();
+                    if kill && returns == 0 {
+                        details.observe(rgb, tab);
+                    }
+                    self.tracks.push(Track { tab, first: t, last: t, hits: 1, returns, details });
                 }
             }
         }
     }
 
+    #[cfg(test)]
     pub fn finish(self) -> Vec<(f64, bool)> {
+        self.finish_detailed().into_iter().map(|(t, kill, _, _)| (t, kill)).collect()
+    }
+
+    pub fn finish_detailed(self) -> Vec<(f64, bool, Option<&'static str>, Option<bool>)> {
         let mut events = Vec::new();
         let mut previous_death: Option<Track> = None;
         for track in self.tracks.into_iter().filter(|tr| tr.hits >= 3 && tr.returns * 2 < tr.hits) {
@@ -139,10 +154,11 @@ impl Detector {
                 }) {
                     continue;
                 }
-                events.push((track.first, false));
+                events.push((track.first, false, None, None));
                 previous_death = Some(track);
             } else {
-                events.push((track.first, true));
+                let (weapon, headshot) = track.details.result();
+                events.push((track.first, true, weapon, headshot));
             }
         }
         events

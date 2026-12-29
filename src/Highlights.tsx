@@ -10,7 +10,7 @@ export function Options({prefs,save,close}:{prefs:Settings,save:(v:Settings)=>vo
  const [v,edit]=useState(prefs)
  return <div className="shade"><form className="sheet" role="dialog" aria-label="Clip settings" onSubmit={e=>{e.preventDefault();save(v);close()}}>
  <div className="row"><strong>Clip settings</strong><div className="grow"/><button type="button" aria-label="Close" onClick={close}><X/></button></div>
- <p>Preview timing affects playback only. Clip timing applies to new selections. A death always ends a multi-kill.</p>
+ <p>Preview timing affects playback only. Clip timing applies to new selections. The gap controls rapid streaks and Team Deathmatch groups. Round multi-kills count all kills in a round.</p>
  {([['preRoll','Preview lead-in'],['before','Clip before event'],['after','Clip after event'],['gap','Max gap between kills']] as const).map(([key,label])=><label key={key}>{label} (seconds)<input required type="number" step=".5" min={key==='preRoll'?0:.5} max={60} value={v[key]} onChange={e=>edit({...v,[key]:Number(e.target.value)})}/></label>)}
  <button className="primary">Save settings</button></form></div>
 }

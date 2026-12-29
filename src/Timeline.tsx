@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState, type PointerEvent as ReactPointerEvent} from 'react'
 import {convertFileSrc} from '@tauri-apps/api/core'
 import {ZoomIn, ZoomOut, Maximize2} from 'lucide-react'
-import type {Mark} from './review'
+import {markerLabel,type Mark} from './review'
 import type {Chain} from './chains'
 import './timeline.css'
 
@@ -223,9 +223,9 @@ export function Timeline({marks,chains,jumpChain,duration,time,start,end,seek,ju
           {ticks.map(t=><span key={t} style={{left:percent(t)}}>{(right-t)/span*width>=43&&clock(t,step<1)}</span>)}
         </div>
         {duration>0&&marks.filter(m=>inView(m.time)).map(m=>
-          <button key={m.id} className={'tl-mark'+(m.id===chosen?' tl-chosen':'')+(m.favorite?' tl-fav':'')}
+          <button key={m.id} className={'tl-mark'+(m.headshot?' tl-hs':'')+(m.id===chosen?' tl-chosen':'')+(m.favorite?' tl-fav':'')}
             style={{left:percent(m.time),top:m.kind==='Kill'?21:m.kind==='Death'?40:78,background:colors[m.kind]||'#bdc9dd'}}
-            title={m.kind+' '+clock(m.time)+(m.kind==='Kill'||m.kind==='Death'?' · Shift-click for exact time':'')}
+            title={markerLabel(m,clock(m.time))+(m.kind==='Kill'||m.kind==='Death'?' · Shift-click for exact time':'')}
             onPointerDown={e=>e.stopPropagation()} onClick={e=>jump(m,e.shiftKey)}/>)}
         {duration>0&&groups.map((c,i)=>{
           // Expand short bursts to a readable badge where adjacent bursts allow.

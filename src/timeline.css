@@ -27,6 +27,7 @@
 .tl .tl-rail button.tl-chain:is(:hover,:focus-visible,.tl-chosen){background:#83e8c9;color:#082529;z-index:3}
 .tl .tl-rail button.tl-fav{box-shadow:0 0 0 1px #ffd67b}
 .tl .tl-rail button.tl-chosen{outline:1px solid white;outline-offset:1px;z-index:3}
+.tl .tl-rail button.tl-hs::after{content:"";width:5px;height:5px;border-radius:50%;background:#0c3650}
 .tl .tl-rail button.tl-mark:hover,.tl .tl-rail button.tl-mark:focus-visible{z-index:4;outline:2px solid #eef9ff}
 .tl-selected,.tl-head,.tl-guide{position:absolute;bottom:0;pointer-events:none}
 .tl-selected{top:19px;border-inline:1px solid #88d4fcaa;background:#72c3ff1c;box-shadow:inset 0 -15px #67bbeb4a}

@@ -8,7 +8,10 @@ pub struct Hud {
     tdm_first: Option<f64>,
     tdm_ticks: usize,
     solo_frames: usize,
+    enemy_votes: [u8; 5],
     pub solo: Vec<f64>,
+    /// Aligned with solo. None means the HUD did not give a stable count.
+    pub opponents: Vec<Option<u8>>,
 }
 
 fn colored(px: &[u8]) -> bool {
@@ -63,6 +66,22 @@ fn portrait(rgb: &[u8], x: usize) -> usize {
     edges
 }
 
+// The first opponent has already been checked. Living portraits pack toward
+// the clock, so a gap followed by another portrait is ambiguous. Darker
+// portraits can show fewer edges than the first slot's detection threshold.
+fn opponents(party: &[u8]) -> Option<usize> {
+    let mut count = 1;
+    let mut gap = false;
+    for x in [429, 462, 494, 527] {
+        match portrait(party, x) {
+            0..=17 => gap = true,
+            22.. if !gap => count += 1,
+            _ => return None,
+        }
+    }
+    Some(count)
+}
+
 impl Hud {
     pub fn push(&mut self, t: f64, score: &[u8], party: &[u8]) {
         let candidate = banner(score);
@@ -97,11 +116,25 @@ impl Hud {
             && [98, 66, 33].iter().all(|&x| portrait(party, x) < 18)
         {
             self.solo_frames += 1;
+            if self.solo_frames <= 4 {
+                if let Some(n) = opponents(party) {
+                    self.enemy_votes[n - 1] += 1;
+                }
+            }
             if self.solo_frames == 4 {
                 self.solo.push((t - 0.6).max(0.));
+                // Freeze the opening count. A kill later in a 1v3 should
+                // not relabel the original situation as a 1v2.
+                self.opponents.push(
+                    self.enemy_votes
+                        .iter()
+                        .position(|&n| n >= 3)
+                        .map(|i| i as u8 + 1),
+                );
             }
         } else {
             self.solo_frames = 0;
+            self.enemy_votes = [0; 5];
         }
     }
 
@@ -127,6 +160,53 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn party(n: usize) -> Vec<u8> {
+        let mut frame = vec![0; 560 * 24 * 3];
+        for x in [164, 396, 429, 462, 494, 527].into_iter().take(n + 1) {
+            for y in 2..14 {
+                for i in (x - 7..=x + 7).step_by(2) {
+                    let k = 3 * (y * 560 + i);
+                    frame[k..k + 3].fill(200);
+                }
+            }
+        }
+        frame
+    }
+
+    #[test]
+    fn freeze_each_opening_enemy_count_despite_one_noisy_sample_and_later_kills() {
+        let mut hud = Hud::default();
+        let score = vec![0; 400 * 94 * 3];
+        for n in 1..=5 {
+            let t = n as f64 * 10.;
+            for (i, count) in [n, 1, n, n, 1, 1, 1, 1, 0].into_iter().enumerate() {
+                hud.push(t + i as f64 * 0.2, &score, &party(count));
+            }
+        }
+        assert_eq!(hud.solo, vec![10., 20., 30., 40., 50.]);
+        assert_eq!(
+            hud.opponents,
+            vec![Some(1), Some(2), Some(3), Some(4), Some(5)]
+        );
+    }
+
+    #[test]
+    fn ambiguous_counts_do_not_invent_an_enemy_or_remove_the_solo_event() {
+        let mut hud = Hud::default();
+        let score = vec![0; 400 * 94 * 3];
+        for (i, n) in [3, 3, 2, 2].into_iter().enumerate() {
+            hud.push(10. + i as f64 * 0.2, &score, &party(n));
+        }
+        assert_eq!(hud.solo, vec![10.]);
+        assert_eq!(hud.opponents, vec![None]);
+
+        let mut gapped = party(3);
+        for y in 0..24 {
+            gapped[3 * (y * 560 + 420)..3 * (y * 560 + 438)].fill(0);
+        }
+        assert_eq!(opponents(&gapped), None);
+    }
+
     #[test]
     fn queue_needs_stable_symmetric_rules() {
         for (stop, mode) in [

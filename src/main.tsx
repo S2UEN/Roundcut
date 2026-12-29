@@ -1,3 +1,5 @@
+import {smartHighlights,type SmartHighlight} from './smart'
+import {BestMoments,KillDetails} from './BestMoments'
 import {RoundBar,Rounds} from './Rounds'
 import {summarize,type Round,type Match} from './match'
 import {Setup,type ToolsStatus} from './Setup'
@@ -17,7 +19,7 @@ import {useState,useRef,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {convertFileSrc,invoke,isTauri} from '@tauri-apps/api/core'
 import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown,Timer} from 'lucide-react'
-import {csv,xml,ranges,reviewTime,type Mark} from './review'
+import {csv,xml,markerLabel,ranges,reviewTime,type Mark} from './review'
 import {Analysis,automatic,mergeDetections,type Detection} from './Analysis'
 import './style.css'
 import {Library} from './Library'
@@ -122,15 +124,17 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  const [range,rangeSet]=useState<{start:number,end:number}|null>(initial),[loop,repeat]=useState(!!initial)
  const [editing,edit]=useState(initial),[draft,details]=useState<Clip|null>(null)
  const {wide,full,volume,mute,changeVolume,toggleSound,toggleFull,toggleWide}=usePlayer(video,msg)
- const [multi,showMulti]=useState(false),[progress,tick]=useState<number|null>(null)
- const [roundView,showRounds]=useState(!!analysis.match?.rounds.length)
+ const [progress,tick]=useState<number|null>(null)
+ const [tab,show]=useState<'markers'|'multi'|'rounds'|'best'>(analysis.match?.rounds.length?'rounds':'markers')
  const summary=useMemo(()=>summarize(analysis.match,marks),[analysis.match,marks])
  const {rounds}=summary
+ const best=useMemo(()=>smartHighlights(marks,rounds,d,prefs),[marks,rounds,d,prefs])
+ const pick=best.find(h=>h.id===chosen)
  const mode=analysis.match?.mode??'Standard'
  const groups=useMemo(()=>rounds.length?summary.groups:chains(marks,prefs.gap),[summary,rounds,marks,prefs.gap])
  function jumpRound(r:Round){
   if(!d)return
-  showRounds(true);showMulti(false);choose('round-'+r.number);edit(null);repeat(false)
+  show('rounds');choose('round-'+r.number);edit(null);repeat(false)
   rangeSet({start:r.live,end:Math.min(d,r.end+3)})
   seek(r.live)
   msg('Round '+r.number+' · '+(r.won?'Won':'Lost')+' · Live play selected. Ace and clutch suggestions need review.')
@@ -138,7 +142,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  const pickedRound=rounds.find(r=>chosen==='round-'+r.number)
  const roundName=pickedRound?mode+' R'+pickedRound.number+' · '+(pickedRound.won?'Won':'Lost'):undefined
  const roundProps={rounds,mode,marks,time:t,jump:jumpRound}
- const group=groups.find(c=>c.id===chosen)
+ const group =groups.find(c=>c.id===chosen)
  const lastGroup=useRef(group)
  useEffect(()=>{
   const previous=lastGroup.current
@@ -148,7 +152,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   }
  },[chosen,group])
  const cuts=ranges(marks,d), current=marks.find(m=>m.id===chosen)
- const visible=marks.filter(m=>filter==='All'||(filter==='Stars'?m.favorite:filter==='Auto'?automatic(m):m.kind===filter))
+ const visible=marks.filter(m=>filter==='All'||(filter==='Stars'?m.favorite:filter==='Auto'?automatic(m):filter==='Headshots'?m.headshot:m.kind===filter))
  function update(next:Mark[],metadata=analysis,notice=''){
   set([...next].sort((a,b)=>a.time-b.time));msg(notice)
   saveAnalysis(metadata)
@@ -159,8 +163,8 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  }
  function applyHits(hits:Detection[],match?:Match){
   const merged=mergeDetections(marks,hits,analysis.dismissed)
-  if(!merged.some(m=>m.id===chosen)){if(group)clearRange();choose('')}
-  by('All');showMulti(false);showRounds(!!match?.rounds.length)
+  if(!merged.some(m=>m.id===chosen)){if(group||pick||pickedRound)clearRange();choose('')}
+  by('All');show(match?.rounds.length?'rounds':'markers')
   update(merged,{...analysis,complete:true,match},match?.rounds.length?match.mode+' · '+match.rounds.length+' rounds · Click a round to select live play. Ace and clutch labels are estimates.':hits.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
  }
  function correct(m:Mark,patch?:Partial<Mark>){
@@ -169,10 +173,17 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   if(patch){
    // Timing or type changes turn a suggestion into a protected manual marker.
    const revised={...m,...patch,id:crypto.randomUUID()}
+   if(revised.kind!=='Kill'){delete revised.weapon;delete revised.headshot}
    kept.push(revised)
    choose(revised.id);by('All');rangeSet(suggest(revised.time,d,prefs));repeat(false)
   }else {choose('');clearRange()}
   update(kept,metadata)
+ }
+ function labelKill(m:Mark,patch:Pick<Mark,'weapon'|'headshot'>){
+  // A corrected kill is matched once on rescan, without also dismissing its neighbour.
+  const revised={...m,...patch,id:automatic(m)?crypto.randomUUID():m.id}
+  choose(revised.id)
+  update(marks.map(item=>item===m?revised:item))
  }
  function change(m:Mark,patch:Partial<Mark>){update(marks.map(item=>item.id===m.id?{...item,...patch}:item))}
  function seek(value:number){
@@ -185,29 +196,47 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   return {start:Math.max(r?.start??0,c.time-prefs.before),end:Math.min(d,c.last+prefs.after,r?Math.max(r.end+3,c.last):d)}
  }
  function saved(c:Chain){
-  const cut=bounds(c)
+  return savedRange(bounds(c))
+ }
+ function savedRange(cut:{start:number,end:number}){
   return clips.find(x=>x.path===vod.path&&x.modified===vod.modified&&x.start===cut.start&&x.end===cut.end)
  }
  function jumpChain(c:Chain){
   if(!d)return
-  choose(c.id);showRounds(false);showMulti(true);edit(saved(c)??null);repeat(false);msg('')
+  choose(c.id);show('multi');edit(saved(c)??null);repeat(false);msg('')
   rangeSet(bounds(c));seek(c.time-prefs.preRoll)
  }
  function chainClip(c:Chain):Clip{
   const kind=c.count+'K'
   return {id:'',name:(c.round?'R'+c.round+' ':'')+kind+' '+stamp(c.time),kind,weapon:'',tags:'multi-kill',collection:'',notes:'',rating:0,published:false,exported:'',path:vod.path,modified:vod.modified,duration:d,...bounds(c)}
  }
+ function bestClip(h:SmartHighlight):Clip{
+  const kind=h.clutch?'Clutch':h.ace?'Ace':h.kills>1?h.kills+'K':'Kill'
+  const tags=['Best moments',h.headshots?'headshot':'',h.streak>=2?'streak':'',h.kills>=2?'multi-kill':''].filter(Boolean).join(', ')
+  return {id:'',name:h.name,kind,weapon:h.weapon,tags,collection:'',notes:'',rating:0,published:false,exported:'',
+   path:vod.path,modified:vod.modified,duration:d,start:h.start,end:h.end}
+ }
+ function jumpBest(h:SmartHighlight){
+  if(!d)return
+  choose(h.id);edit(savedRange(h)??null);repeat(false)
+  rangeSet({start:h.start,end:h.end});seek(h.start)
+  msg('Preview from '+stamp(h.start)+' · Drag to trim or choose Save clip.')
+ }
  function keep(c:Chain){
   if(!d||demo||saved(c))return
-  const item={...chainClip(c),id:crypto.randomUUID()}
+  bookmark(c.id,chainClip(c))
+ }
+ function bookmark(id:string,clip:Clip){
+  if(demo||!valid(clip.start,clip.end,d)||savedRange(clip))return
+  const item={...clip,id:crypto.randomUUID()}
   saveClip(item)
-  if(c.id===chosen&&range?.start===item.start&&range.end===item.end)edit(item)
+  if(id===chosen&&range?.start===item.start&&range.end===item.end)edit(item)
   store.flush().then(()=>msg('Saved “'+item.name+'” to Highlights.')).catch(e=>msg(String(e)))
  }
  async function exportRange(){
   if(needsTools){openSetup();return}
   if(!range||demo||progress!==null||!valid(range.start,range.end,d))return
-  const name=editing?.name??roundName??(group?chainClip(group).name:(current?.kind??'Highlight')+' '+stamp(range.start))
+  const name=editing?.name??pick?.name??roundName??(group?chainClip(group).name:(current?.kind??'Highlight')+' '+stamp(range.start))
   tick(0);lock(true);msg('')
   try{
    const file=await quickExport(vod.path,name,range.start,range.end,tick)
@@ -222,7 +251,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  function clearRange(){rangeSet(null);edit(null);repeat(false)}
  function jump(m:Mark,exact:boolean){
   if(!d)return
-  showRounds(false);showMulti(false);choose(m.id);edit(null);repeat(false);msg('')
+  show('markers');choose(m.id);edit(null);repeat(false);msg('')
   rangeSet(suggest(m.time,d,prefs))
   seek(exact?m.time:reviewTime(m,prefs.preRoll))
  }
@@ -265,7 +294,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  function prepare(){
   if(!range||demo||!valid(range.start,range.end,d))return
   pause()
-  const base=editing??(group?chainClip(group):undefined)??{id:'',name:roundName??(current?.kind??'Highlight')+' '+stamp(current?.time??range.start),weapon:'',kind:pickedRound?'Round':current?.kind??'',tags:'',notes:current?.note??'',collection:'',rating:0,published:false,exported:''}
+  const base=editing??(pick?bestClip(pick):undefined)??(group?chainClip(group):undefined)??{id:'',name:roundName??(current?.kind??'Highlight')+' '+stamp(current?.time??range.start),weapon:current?.weapon??'',kind:pickedRound?'Round':current?.kind??'',tags:current?.headshot?'headshot':'',notes:current?.note??'',collection:'',rating:0,published:false,exported:''}
   const changed=editing&&(editing.start!==range.start||editing.end!==range.end)
   details({...base,path:vod.path,modified:vod.modified,duration:d,start:range.start,end:range.end,...(changed?{exported:'',published:false}:{})})
  }
@@ -278,7 +307,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   const preview=reviewTime(m,prefs.preRoll)
   const hint=preview<m.time?' · Preview from '+clock(preview)+' · Shift-click for exact time':''
   return {
-   title:m.kind+' '+clock(m.time)+hint,
+   title:markerLabel(m,clock(m.time))+hint,
    onClick:(e:React.MouseEvent<HTMLButtonElement>)=>{
     jump(m,e.shiftKey)
    }
@@ -298,7 +327,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  function add(kind:string){
   if(!d)return
   const mark={id:crypto.randomUUID(),kind,time:video.current?.currentTime??t,note:'',favorite:false}
-  update([...marks,mark]);showRounds(false);showMulti(false);choose(mark.id);edit(null);repeat(false);rangeSet(suggest(mark.time,d,prefs));by('All')
+  update([...marks,mark]);show('markers');choose(mark.id);edit(null);repeat(false);rangeSet(suggest(mark.time,d,prefs));by('All')
  }
  useEffect(()=>{
   function onKey(e:KeyboardEvent){
@@ -378,19 +407,21 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  {!demo&&needsTools&&<div className="analysis"><div><b>Automatic detection</b><small>FFmpeg required</small></div><button onClick={openSetup}>Set up FFmpeg</button></div>}
  {!demo&&!needsTools&&<Analysis mode={analysis.match?.mode} path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
  <div className="review-tabs">
- <button aria-pressed={!multi&&!roundView} onClick={()=>{showRounds(false);showMulti(false)}}>Markers <b>{visible.length}</b></button>
- <button aria-pressed={multi} onClick={()=>{showRounds(false);showMulti(true)}}>Multi-kills <b>{groups.length}</b></button>
- {!!rounds.length&&<button aria-pressed={roundView} onClick={()=>{showRounds(true);showMulti(false)}}>Rounds <b>{rounds.length}</b></button>}</div>
- {roundView?null:multi?<div className="chain-gap">{rounds.length?'All kills in the same round':'Up to '+prefs.gap+'s between kills'}</div>:<div className="marker-filter"><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>}
- {roundView?<Rounds {...roundProps}/>:multi?<ChainList chains={groups} chosen={chosen} jump={jumpChain} save={keep} saved={c=>!!saved(c)} disabled={!d||demo}/>:<div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
- <button className="jump" {...markerProps(m)}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b>{m.kind}{automatic(m)&&<small>Auto</small>}</button>
+ <button aria-pressed={tab==='markers'} onClick={()=>show('markers')}>Markers <b>{visible.length}</b></button>
+ <button aria-pressed={tab==='multi'} onClick={()=>show('multi')}>Multi-kills <b>{groups.length}</b></button>
+ {!!rounds.length&&<button aria-pressed={tab==='rounds'} onClick={()=>show('rounds')}>Rounds <b>{rounds.length}</b></button>}
+ <button aria-pressed={tab==='best'} title="Best moments ranked by highlight score" aria-label="Best moments" onClick={()=>show('best')}>Best <b>{best.length}</b></button></div>
+ {tab==='rounds'||tab==='best'?null:tab==='multi'?<div className="chain-gap">{rounds.length?'All kills in the same round':'Up to '+prefs.gap+'s between kills'}</div>:<div className="marker-filter"><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto','Headshots']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>}
+ {tab==='best'?<BestMoments items={best} chosen={chosen} jump={jumpBest} saved={h=>!!savedRange(h)} save={h=>bookmark(h.id,bestClip(h))} demo={demo}/>:tab==='rounds'?<Rounds {...roundProps}/>:tab==='multi'?<ChainList chains={groups} chosen={chosen} jump={jumpChain} save={keep} saved={c=>!!saved(c)} disabled={!d||demo}/>:<div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
+ <button className="jump" {...markerProps(m)}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b><span>{m.kind}{(m.weapon||m.headshot)&&<em>{[m.weapon,m.headshot?'HS':''].filter(Boolean).join(' · ')}</em>}</span>{automatic(m)&&<small>Auto</small>}</button>
  <button className={m.favorite?'star':''} title="Toggle favorite" onClick={()=>change(m,{favorite:!m.favorite})}><Star fill={m.favorite?'currentColor':'none'}/></button></div>)}
  {!visible.length&&<p>No markers here yet.</p>}</div>}
- {!multi&&!roundView&&current&&<div className="row edit">
+ {tab==='markers'&&current&&<div className="row edit">
  {!demo&&<div className="correction">
  <select aria-label="Selected marker type" value={current.kind} onChange={e=>correct(current,{kind:e.target.value})}>{Object.keys(colors).map(k=><option key={k}>{k}</option>)}</select>
  <button disabled={!d} title="Move marker to current playback position" onClick={()=>correct(current,{time:video.current?.currentTime??t})}><Timer/>Set time</button>
  </div>}
+ {!demo&&current.kind==='Kill'&&<KillDetails mark={current} update={patch=>labelKill(current,patch)}/>}
  <input aria-label="Marker note" placeholder={'Note for '+clock(current.time)} value={current.note} onChange={e=>change(current,{note:e.target.value})}/><button title="Delete selected marker" onClick={()=>correct(current)}><Trash2/></button></div>}
  <footer><strong>{cuts.length} favorite clips · {clock(cuts.reduce((a,c)=>a+c.end-c.start,0))}</strong>
  <p>Stars merge overlapping 8s before / 4s after cuts.</p>

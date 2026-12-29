@@ -19,8 +19,8 @@ function useRows(rounds:Round[],marks:Mark[]){
     return rounds.map((round,i)=>{
       if(round.won)wins++
       else losses++
-      // Include feed events in the result animation, up to the next buy phase.
-      const until=rounds[i+1]?.start??round.end+3
+      // Include feed events in the result animation, up to three seconds or the next buy phase.
+      const until=Math.min(rounds[i+1]?.start??Infinity,round.end+3)
       let kills=0,deaths=0
       for(const mark of marks){
         if(mark.time<round.start||mark.time>=until)continue
@@ -30,9 +30,10 @@ function useRows(rounds:Round[],marks:Mark[]){
       const score=wins+'–'+losses
       const result=round.won?'Won':'Lost'
       const at=stamp(round.live).split('.')[0]
-      const tags=[round.ace&&'Ace?',round.clutch&&'Clutch?'].filter(Boolean).join(' · ')
+      const odds=round.opponents?'1v'+round.opponents+' ':''
+      const tags=[round.ace&&'Ace?',round.clutch&&odds+'Clutch?'].filter(Boolean).join(' · ')
       const label=['Round '+round.number,result+' '+score,at,kills+'K / '+deaths+'D',
-        round.ace&&'Ace candidate',round.clutch&&'Clutch candidate'].filter(Boolean).join(' · ')
+        round.ace&&'Ace candidate',round.clutch&&'Clutch candidate'+(odds?' '+odds.trim():'')].filter(Boolean).join(' · ')
       return {round,until,kills,deaths,score,result,at,tags,label}
     })
   },[rounds,marks])

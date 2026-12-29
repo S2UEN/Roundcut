@@ -11,6 +11,10 @@ use tauri::ipc::Channel;
 pub(crate) struct Event {
     time: f64,
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weapon: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headshot: Option<bool>,
 }
 
 #[derive(serde::Serialize)]
@@ -19,6 +23,7 @@ pub(crate) struct Report {
     rounds:Vec<Round>,
     mode:&'static str,
     solo:Vec<f64>,
+    opponents:Vec<Option<u8>>,
     start:Option<f64>,
     end:Option<f64>,
 }
@@ -37,10 +42,10 @@ impl Scan {
         let (start,end)=if mode=="Team Deathmatch"{self.hud.tdm_bounds()}else{
             (rounds.first().map(|r|r.start),rounds.last().map(|r|r.end))
         };
-        let events=self.feed.finish().into_iter().map(|(time,kill)| Event {
-            time,kind:if kill {"Kill"}else{"Death"}
+        let events=self.feed.finish_detailed().into_iter().map(|(time,kill,weapon,headshot)| Event {
+            time,weapon,headshot,kind:if kill {"Kill"}else{"Death"}
         }).collect();
-        Report{events,rounds,mode,solo:self.hud.solo,start,end}
+        Report{events,rounds,mode,solo:self.hud.solo,opponents:self.hud.opponents,start,end}
     }
 }
 

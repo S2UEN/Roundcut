@@ -24,11 +24,17 @@ export function mergeDetections(marks:Mark[], hits:Detection[], dismissed:Point[
   const matched=new Set<number>(), used=new Set<number>()
   for(const {i,j} of pairs.sort((a,b)=>a.delta-b.delta)) {
     if(matched.has(i) || used.has(j))continue
+    // Preserve the original ID, note and star while upgrading older auto markers.
+    const index=i-dismissed.length
+    if(index>=0 && automatic(keep[index]) && hits[j].kind==='Kill'){
+      const {weapon,headshot}=hits[j]
+      keep[index]={...keep[index],weapon,headshot}
+    }
     matched.add(i)
     used.add(j)
   }
-  hits.forEach(({kind,time},j)=>{
-    if(!used.has(j))keep.push({id:'auto-'+crypto.randomUUID(),kind,time,note:'',favorite:false})
+  hits.forEach(({kind,time,weapon,headshot},j)=>{
+    if(!used.has(j))keep.push({id:'auto-'+crypto.randomUUID(),kind,time,weapon,headshot,note:'',favorite:false})
   })
   return keep.sort((a,b)=>a.time-b.time)
 }
@@ -101,7 +107,7 @@ export function Analysis({path,mode,complete,marks,apply,message}:Props){
       <b>{complete?kills+' kills · '+deaths+' deaths':'Kills & deaths'}</b>
       <small>{mode??'1080p · Feed & rounds'}</small>
     </div>
-    <button title="Scan locally for rounds, kills and deaths. Manual markers, notes and stars are kept." onClick={start}>
+    <button title="Scan locally for rounds, weapons, headshots and highlights. Manual markers, notes and stars are kept." onClick={start}>
       <ScanLine/>{complete?'Analyze again':'Analyze'}
     </button></>:<>
       <div><b>{stopping?'Stopping…':'Analyzing · '+progress+'%'}</b>
