@@ -21,7 +21,7 @@ type Props = {
 }
 
 const colors: Record<string,string> = {
-  Kill:'#83d8ff', Death:'#ff8179', Clutch:'#c1a3ff', Ace:'#ffcf6e',
+  Kill:'#78efc8', Death:'#ff8d82', Clutch:'#c1a3ff', Ace:'#ffcf6e',
   Round:'#90bffe', 'Match start':'#70e2dd', 'Match end':'#70e2dd'
 }
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n))
@@ -223,7 +223,7 @@ export function Timeline({marks,chains,jumpChain,duration,time,start,end,seek,ju
           {ticks.map(t=><span key={t} style={{left:percent(t)}}>{(right-t)/span*width>=43&&clock(t,step<1)}</span>)}
         </div>
         {duration>0&&marks.filter(m=>inView(m.time)).map(m=>
-          <button key={m.id} className={'tl-mark'+(m.headshot?' tl-hs':'')+(m.id===chosen?' tl-chosen':'')+(m.favorite?' tl-fav':'')}
+          <button key={m.id} data-kind={m.kind} className={'tl-mark'+(m.headshot?' tl-hs':'')+(m.id===chosen?' tl-chosen':'')+(m.favorite?' tl-fav':'')}
             style={{left:percent(m.time),top:m.kind==='Kill'?21:m.kind==='Death'?40:78,background:colors[m.kind]||'#bdc9dd'}}
             title={markerLabel(m,clock(m.time))+(m.kind==='Kill'||m.kind==='Death'?' · Shift-click for exact time':'')}
             onPointerDown={e=>e.stopPropagation()} onClick={e=>jump(m,e.shiftKey)}/>)}

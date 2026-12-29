@@ -1,0 +1,10 @@
+.setup-dialog .updates{padding:10px 13px}
+.updates .row{gap:7px;flex-wrap:wrap}
+.updates strong{font-size:13px}
+.updates strong span{color:var(--muted);font:12px Consolas,monospace}
+.setup-dialog .updates button{padding:7px 9px;background:var(--lilac,#27394e);gap:6px}
+.setup-dialog .updates button:hover:not(:disabled){background:#48385d}
+.updates button svg{width:14px;height:14px}
+.updates small{display:block;margin-top:5px}
+.setup-dialog .updates .update-available{color:#87e5cb}
+@media(max-height:740px){.setup-dialog .setup-block{margin:9px 0;padding:10px 12px}}

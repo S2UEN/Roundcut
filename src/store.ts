@@ -71,6 +71,34 @@ export function set(key: string, value: string): void {
   })
 }
 
+export function saveReview(key:string,marks:string,analysis:string){
+  const meta='analysis:'+key
+  check(key)
+  check(meta)
+  if(!isTauri()){
+    set(key,marks)
+    set(meta,analysis)
+    return
+  }
+  cache.set(key,marks)
+  cache.set(meta,analysis)
+  const saved=writes.then(async()=>{
+    try{
+      await invoke('save_review_state',{key,marks,analysis})
+      failed.delete(key)
+      failed.delete(meta)
+    }catch(error){
+      const message='Could not save analysis. Retry the scan before closing. '+String(error)
+      failed.set(meta,message)
+      window.dispatchEvent(new CustomEvent('roundcut-storage-error',{detail:message}))
+      throw new Error(message)
+    }
+  })
+  // One failed scan must not block saves for the rest of the queue.
+  writes=saved.catch(()=>{})
+  return saved
+}
+
 export async function flush(): Promise<void> {
   // Wait for writes added while an earlier batch was in progress as well.
   let batch: Promise<void>

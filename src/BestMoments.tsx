@@ -15,7 +15,7 @@ type Props={
 
 export function BestMoments({items,chosen,jump,saved,save,demo}:Props){
  return <>
-  <div className="best-heading"><Sparkles size={14}/>Best moments <span>Score out of 100</span></div>
+  <div className="best-heading"><Sparkles size={14}/>Ranked by score <span>Score out of 100</span></div>
   <div className="list best-list" aria-label="Ranked highlights">
    {!items.length&&<p>Analyze a recording or add a kill, ace or clutch to see suggestions.</p>}
    {items.map(h=>{

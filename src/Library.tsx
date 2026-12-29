@@ -1,10 +1,12 @@
+import {type Job,enqueue,cancel,scanned,useQueue} from './Analysis'
+import {sameFile,type Vod} from './watch'
 import {get} from './store'
-import {useMemo, useState} from 'react'
-import {Film, LayoutGrid, List, Play, Search, Star, X} from 'lucide-react'
+import {memo,useMemo, useState} from 'react'
+import {RecordingCover} from './RecordingCover'
+import {LayoutGrid, List, Play, Search, Star, X} from 'lucide-react'
 import './library.css'
 
-type Vod = {name:string, path:string, size:number, modified:number}
-type Props = {files:Vod[], open:(v:Vod)=>void, sample:Vod, favorites:boolean}
+type Props = {canScan:boolean,files:Vod[], open:(v:Vod)=>void, sample:Vod, favorites:boolean}
 
 function Peaks() {
   return <svg className="rc-peaks" viewBox="0 0 800 248" fill="none" aria-hidden="true">
@@ -65,17 +67,20 @@ function sizeLabel(bytes:number) {
   return bytes>=1e9 ? (bytes/1e9).toFixed(2)+' GB' : (bytes/1e6).toFixed(1)+' MB'
 }
 
-export function Library({files,open,sample,favorites}:Props) {
+export function Library({files,open,sample,favorites,canScan}:Props) {
+  const {jobs,revision}=useQueue()
+  const queued=new Map(jobs.map(j=>[j.vod.path,j]))
   const [query,search]=useState('')
   const [sort,order]=useState('Newest')
   const [grid,layout]=useState(true)
-  const entries=useMemo(()=>files.map(v=>({v,stars:starCount(v)})).filter(e=>!favorites||e.stars>0),[files,favorites])
-  const visible=entries.filter(({v})=>v.name.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a,b)=>sort==='Name'?a.v.name.localeCompare(b.v.name,undefined,{numeric:true}):sort==='Largest'?b.v.size-a.v.size:sort==='Oldest'?a.v.modified-b.v.modified:b.v.modified-a.v.modified)
+  const entries=useMemo(()=>files.map(v=>({v,stars:starCount(v),done:scanned(v)})).filter(e=>!favorites||e.stars>0),[files,favorites,revision])
+  const visible=useMemo(()=>entries.filter(({v})=>v.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b)=>sort==='Name'?a.v.name.localeCompare(b.v.name,undefined,{numeric:true}):sort==='Largest'?b.v.size-a.v.size:sort==='Oldest'?a.v.modified-b.v.modified:b.v.modified-a.v.modified),[entries,query,sort])
+  const pending=visible.filter(({v,done})=>!done&&!queued.has(v.path)).map(e=>e.v)
   if (!entries.length) return <div className="rc-library rc-empty">
     <Peaks/>
     <h2>{favorites?'No starred recordings yet':'No recordings yet'}</h2>
-    <p>{favorites?'Star a marker while reviewing a recording to find that match here.':'Finish an MP4 recording in OBS, then refresh your library.'}</p>
+    <p>{favorites?'Star a marker while reviewing a recording to find that match here.':'Finished MP4 recordings appear automatically while Roundcut is open.'}</p>
     <button className="rc-start" onClick={()=>open(sample)}><Play size={16} fill="currentColor"/>Open practice timeline</button>
     <small>Try marking highlights with sample data</small>
   </div>
@@ -83,16 +88,34 @@ export function Library({files,open,sample,favorites}:Props) {
     <div className="rc-views">
       <div className="rc-search"><Search size={16}/><input type="search" placeholder="Search recordings" aria-label="Search recordings" value={query} onChange={e=>search(e.target.value)}/>
       {query&&<button aria-label="Clear search" onClick={()=>search('')}><X size={16}/></button>}</div>
+      {canScan&&<button className="queue-batch" disabled={!pending.length} title="Queue unscanned recordings matching this view" onClick={()=>enqueue(pending)}>Analyze new ({pending.length})</button>}
       <select aria-label="Sort recordings" value={sort} onChange={e=>order(e.target.value)}>{['Newest','Oldest','Name','Largest'].map(s=><option key={s}>{s}</option>)}</select>
       <button aria-pressed={grid} title="Grid view" onClick={()=>layout(true)}><LayoutGrid/></button>
       <button aria-pressed={!grid} title="List view" onClick={()=>layout(false)}><List/></button>
     </div>
     {!visible.length&&<p>No matching recordings. Try a different filename.</p>}
-    <div className={grid?'rc-cards':'rc-rows'}>{visible.map(({v,stars})=>
-      <button key={v.path} className="rc-recording" title={v.name} onClick={()=>open(v)}>
-        <div className="rc-film"><Film size={22}/></div>
-        <div className="rc-meta"><b>{v.name}</b><small>{new Date(v.modified).toLocaleString()} · {sizeLabel(v.size)}</small></div>
-        <div className="rc-stars" title={stars+' starred markers'}><Star size={14} fill={stars?'currentColor':'none'}/>{stars}</div>
-      </button>)}</div>
+    <div className={grid?'rc-cards':'rc-rows'}>{visible.map(({v,stars,done})=>
+      <Recording key={v.path} v={v} stars={stars} done={done} canScan={canScan} open={open} job={queued.get(v.path)}/>
+    )}</div>
   </div>
 }
+
+// A progress tick only updates the active card, even in a large library.
+const Recording=memo(function Recording({v,stars,done,canScan,open,job}:{
+  v:Vod,stars:number,done:boolean,canScan:boolean,open:Props['open'],job?:Job
+}){
+  const current=job&&sameFile(job.vod,v)
+  const label=current?(job.state==='waiting'?'Queued':job.state==='stopping'?'Stopping…':job.progress+'%'):done?'Analyzed':'Analyze'
+  return <div className="recording-slot">
+  <button className="rc-recording" title={v.name} onClick={()=>open(v)}>
+    <RecordingCover key={v.modified+"-"+v.size} path={v.path} modified={v.modified} size={v.size}/>
+    <div className="rc-meta"><b>{v.name}</b><small>{new Date(v.modified).toLocaleString()} · {sizeLabel(v.size)}</small></div>
+    <div className="rc-stars" title={stars+' starred markers'}><Star size={14} fill={stars?'currentColor':'none'}/>{stars}</div>
+  </button>
+  {canScan&&<button className={'queue-one'+(current?' scanning':done?' analyzed':'')}
+    disabled={!!job&&(!current||job.state==='saving'||job.state==='stopping')}
+    aria-label={(current?'Cancel analysis of ':done?'Analyze again ':'Analyze ')+v.name}
+    title={current?'Cancel analysis':done?'Analyze again':'Add to analysis queue'}
+    onClick={()=>job?cancel(job):enqueue([v])}>{label}{current?' ×':''}</button>}
+  </div>
+})

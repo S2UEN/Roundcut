@@ -1,8 +1,8 @@
-# Roundcut • Windows preview 0.5.0-alpha.4
+# Roundcut • Windows preview 0.5.0-alpha.5
 
 ![Recording library](library.png)
 
-Launch Roundcut.exe in the Roundcut directory. Keep WebView2Loader.dll beside it. The app uses the installed WebView2 runtime. It runs on demand, with no startup service, Riot account, or game connection.
+Run the Windows x64 setup executable for a per-user installation with a Start menu shortcut and optional desktop shortcut. Close Roundcut before installing an upgrade. For a portable copy, extract the entire ZIP and launch Roundcut.exe with WebView2Loader.dll beside it. The app uses the installed WebView2 runtime. It runs on demand, with no startup service, Riot account, or game connection.
 
 ## First run
 
@@ -12,6 +12,14 @@ Launch Roundcut.exe in the Roundcut directory. Keep WebView2Loader.dll beside it
 4. Select **Done**. Playback, manual markers, saved highlights and CSV or Resolve XML export work without FFmpeg. Automatic detection and MP4 export require both tools.
 
 Switching libraries leaves recordings and highlights in place. Highlights from another folder appear offline until you select their original folder again. The app lists direct MP4 files only. Use ordinary local folders, avoiding network shares, symlinks and junctions. Outputs are saved in a **Roundcut Exports** subfolder of your selected library.
+
+## Analyze recordings in the background
+
+- **Analyze** on a recording card adds it to the queue. **Analyze new** queues unscanned recordings in the current view, respecting search, Favorites and sorting. Select **Analyzed** on a card to scan it again. A scan started in the player continues when you return to the library.
+- The queue runs one recording at a time. Open **Waiting list** to remove an item. **Cancel** stops the active job and **Cancel all** also clears waiting jobs. Completed scans are saved locally. Closing Roundcut ends the queue. Switching folders cancels pending work from the previous folder.
+- Roundcut checks your selected folder about every 12 seconds while open. New and changing MP4s appear after two matching checks. Automatic discovery does not start scans. Close the recording in OBS before analysis. If a file changes while queued, refresh and retry. **Refresh** lists files immediately.
+- **Setup → Use hardware decoding when available** enables D3D11 video decoding for supported 8-bit H.264 recordings. If hardware decoding fails, Roundcut retries with the CPU. Disable this option to force CPU decoding on the next scan. Scan times depend on the driver, GPU load and recording. Analysis runs at below-normal priority.
+- **Setup → Check for updates** contacts GitHub only when clicked. It includes preview releases. **Releases** opens the official download page. Roundcut does not download or apply program updates automatically.
 
 ## Review a match
 
@@ -49,7 +57,7 @@ Use F for fullscreen, T for theater mode, M for mute and Escape to leave a viewi
 ## Review
 
 1. With no footage, use the four-minute practice timeline. Practice events are fictional and reset on exit. The CSV export is available for testing. XML requires a real recording.
-2. Finish a full recording in OBS. Use H.264 MP4, 1920 × 1080, 60 fps with one 48 kHz stereo mix. Open Roundcut or click Refresh. Open a file from the grid or list. Search by filename, sort by size or date, or use Favorites for recordings with starred markers. Playback resumes near the last position. Only MP4 files directly inside the selected recording folder are listed.
+2. Finish a full recording in OBS. Use H.264 MP4, 1920 × 1080, 60 fps with one 48 kHz stereo mix. Open Roundcut, wait for automatic discovery or click Refresh. Open a file from the grid or list. Search by filename, sort by size or date, or use Favorites for recordings with starred markers. Playback resumes near the last position. Only MP4 files directly inside the selected recording folder are listed.
 3. Space toggles playback. Left and right skip five seconds. K marks a kill, D a death, C a clutch and A an ace. Use More for round and match boundaries. Click a kill or death in the timeline or list to seek three seconds before it. Shift-click to jump to the exact timestamp. Other markers use their exact times. The trash button removes the selected marker.
 4. Star the moments to keep. Each star selects eight seconds before and four after, trimmed to the recording and combined with overlapping selections. Gold outlines identify stars. These quick exports use fixed timing independent of Highlights.
 5. CSV saves the full marker list. Resolve XML writes a Final Cut Pro XML 1.9 timeline (.fcpxml) for the stars, with a reference to the original file. Both exports go into the Roundcut Exports subfolder. Keep the original media in place.
@@ -66,7 +74,7 @@ The desktop app stores markers, playback positions, analysis, settings and highl
 
 ## Detection and corrections
 
-You can cancel or return to the library without applying a partial scan. Results persist locally. Use the **Auto** filter to review detections. Select a marker to correct its type, move it to the playhead, or dismiss it. Reanalysis replaces unedited automatic markers while retaining manual markers, stars, notes and dismissed detections.
+You can review another recording while analysis runs. Canceling a scan discards partial results. Results persist locally. Use the **Auto** filter to review detections. Select a marker to correct its type, move it to the playhead, or dismiss it. Reanalysis replaces unedited automatic markers while retaining manual markers, stars, notes and dismissed detections.
 
 The Rust detector samples the kill feed, timer, score and agent portraits five times per second. It follows the local player’s yellow tab as rows move up. Feed changes can lag the shot. Testing covers one 1920 × 1080 recording each of Swiftplay, Competitive and Team Deathmatch. Use one match per file. Partial matches, overtime, overlays, unusual HUD colors, other languages, cropped or stretched video and rapid feed changes may affect detection.
 
@@ -89,7 +97,9 @@ The analysis local_vod test prints a REPORT= line with match details. For the re
 
 The same native test prints a PREDICTIONS= line. Save the JSON array after the equals sign outside Git. Compare it against a manually reviewed CSV containing Seconds and Event columns with node tests/compare.mjs predictions.json reviewed.csv. Matching is one-to-one within one second by event type. Keep private video and marker files out of version control.
 
-The optional native installer test downloads the actual pinned package into an isolated directory, checks both executable versions and cleans up afterward. Run `cargo test --manifest-path src-tauri/Cargo.toml live_download -- --ignored --nocapture` on Windows x64.
+Set ROUNDCUT_CPU_ONLY=1 for the native local_vod test to compare software decoding with the default hardware path. Run the opt-in updates::tests::live_releases test to contact the public GitHub API. See [Windows installer packaging](packaging/README.md) for build and isolated setup tests.
+
+The optional FFmpeg installer test downloads the actual pinned package into an isolated directory, checks both executable versions and cleans up afterward. Run `cargo test --manifest-path src-tauri/Cargo.toml live_download -- --ignored --nocapture` on Windows x64.
 
 ## License
 

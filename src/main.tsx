@@ -20,15 +20,17 @@ import {createRoot} from 'react-dom/client'
 import {convertFileSrc,invoke,isTauri} from '@tauri-apps/api/core'
 import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown,Timer} from 'lucide-react'
 import {csv,xml,markerLabel,ranges,reviewTime,type Mark} from './review'
-import {Analysis,automatic,mergeDetections,type Detection} from './Analysis'
+import {Analysis,automatic,cancelAll} from './Analysis'
 import './style.css'
 import {Library} from './Library'
 import './clipping.css'
 import './player.css'
+import './cinematic.css'
+import {settled,type Vod} from './watch'
+import {QueuePanel} from './QueuePanel'
 
-type Vod={name:string,path:string,modified:number,size:number}
 const sample:Vod={name:'Practice timeline',path:'',modified:0,size:0}
-const colors:Record<string,string>={'Kill':'#83d8ff','Death':'#ff8179','Clutch':'#c1a3ff','Ace':'#ffcf6e','Round':'#90bffe','Match start':'#70e2dd','Match end':'#70e2dd'}
+const colors:Record<string,string>={'Kill':'#78efc8','Death':'#ff8d82','Clutch':'#c1a3ff','Ace':'#ffcf6e','Round':'#90bffe','Match start':'#70e2dd','Match end':'#70e2dd'}
 const examples=['Match start','Round','Kill','Death','Round','Kill','Kill','Clutch','Ace','Match end'].map((kind,i)=>({id:String(i),kind,time:[4,24,47,65,102,119,124,132,211,235][i],favorite:[5,6,7,8].includes(i),note:['','','Sheriff one tap','','','Entry','','1v3 • post-plant','Clean sweep',''][i]}))
 function clock(t:number){return [Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')}
 function App(){
@@ -47,10 +49,13 @@ function App(){
  },[])
  const [folder,rootFolder]=useState(''),[setup,configureApp]=useState(false)
  const [tools,setTools]=useState<ToolsStatus|null>(null),[toolError,toolsWarn]=useState('')
+ const [watchError,watchWarn]=useState('')
+ const generation=useRef(0)
  const needsTools=isTauri()&&!tools?.directory
  function openSetup(){configureApp(true)}
  async function refresh(){
-  setBusy(true)
+  generation.current++
+  setBusy(true);watchWarn('')
   try{
    if(!isTauri())return
    const status=invoke<ToolsStatus>('tools_status').then(value=>{
@@ -58,6 +63,7 @@ function App(){
    }).catch(e=>{setTools(null);toolsWarn(String(e))})
    try{
     const path=await invoke<string>('library_path')
+    if(folder&&path!==folder)cancelAll()
     rootFolder(path)
     setFiles(path?await invoke<Vod[]>('list_vods'):[])
     warn('')
@@ -66,6 +72,24 @@ function App(){
   }finally{setBusy(false)}
  }
  useEffect(()=>{void refresh()},[])
+ useEffect(()=>{
+  if(!isTauri()||!folder||busy||setup)return
+  let active=true,previous=files,timer:number
+  const token=generation.current
+  async function check(){
+   try{
+    const next=await invoke<Vod[]>('list_vods',{knownPaths:previous.map(v=>v.path)})
+    if(!active||generation.current!==token)return
+    setFiles(settled(files,previous,next))
+    previous=next
+    watchWarn('');warn('')
+   }catch{
+    if(active&&generation.current===token)watchWarn('Folder unavailable. Showing the last library until it reconnects.')
+   }finally{if(active)timer=window.setTimeout(check,12000)}
+  }
+  timer=window.setTimeout(check,12000)
+  return ()=>{active=false;clearTimeout(timer)}
+ },[folder,busy,setup,files])
  useEffect(()=>{
   function dismiss(e:KeyboardEvent){if(e.key==='Escape'){show(false);settings(false)}}
   window.addEventListener('keydown',dismiss)
@@ -85,7 +109,7 @@ function App(){
  <button disabled={locked} aria-current={!high&&!stars} onClick={()=>{page(false);filter(false)}}><Clapperboard/>{'Recordings'}<span>{files.length}</span></button>
  <button disabled={locked} aria-current={!high&&stars} onClick={()=>{page(false);filter(true)}}><Star/>Favorites</button>
  <button disabled={locked} aria-current={high} onClick={()=>page(true)}><Scissors/>Highlights<span>{clips.length}</span></button>
- <small>LEARN</small>
+ <small>TOOLS</small>
  <button disabled={locked} onClick={()=>select(sample)}><CirclePlay/>Practice</button>
  {shortcuts}
  <div className="grow"/>
@@ -96,10 +120,12 @@ function App(){
  </nav>
  <main className="libraryMain"><div className="libheading"><h1>{heading}</h1><div className="grow"/>
  <button disabled={busy||locked} onClick={refresh} title="Refresh recordings"><RefreshCw size={15}/>{busy?'Scanning…':'Refresh'}</button></div>
+ {watchError&&<p role="status">{watchError}</p>}
+ <QueuePanel/>
  {isTauri()&&!busy&&(error||!folder||needsTools||(!files.length&&!high&&!stars))&&<div className="setup-hint">
  <p>{error||!folder?'Choose your OBS recording folder to load local MP4s.':!files.length?'No MP4s found. Choose a folder or refresh after recording.':'Set up FFmpeg for automatic detection and MP4 export.'}</p>
  <button className="primary" disabled={locked} onClick={openSetup}>{error||!folder||!files.length?'Set up recordings':'Set up FFmpeg'}</button></div>}
- {high?<Highlights key={folder} folder={folder} needsTools={needsTools} openSetup={openSetup} clips={clips} update={update} lock={lock} available={c=>!!source(c)} open={c=>{start(c);select(source(c)!)}}/>:<Library key={folder} files={files} sample={sample} open={select} favorites={stars}/>}</main></div>}
+ {high?<Highlights key={folder} folder={folder} needsTools={needsTools} openSetup={openSetup} clips={clips} update={update} lock={lock} available={c=>!!source(c)} open={c=>{start(c);select(source(c)!)}}/>:<Library key={folder} canScan={isTauri()&&!needsTools&&!busy} files={files} sample={sample} open={select} favorites={stars}/>}</main></div>}
  {setup&&<Setup folder={folder} count={files.length} error={error} tools={tools} toolError={toolError} refresh={refresh} setTools={v=>{setTools(v);toolsWarn('')}} close={()=>configureApp(false)} reviewing={!!vod}/>}
  {failure&&<div role="alert" className="failure">{failure}</div>}
  {options&&<Options prefs={prefs} close={()=>settings(false)} save={v=>{configure(v);store.set('roundcut:settings',JSON.stringify(v))}}/>}
@@ -142,7 +168,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  const pickedRound=rounds.find(r=>chosen==='round-'+r.number)
  const roundName=pickedRound?mode+' R'+pickedRound.number+' · '+(pickedRound.won?'Won':'Lost'):undefined
  const roundProps={rounds,mode,marks,time:t,jump:jumpRound}
- const group =groups.find(c=>c.id===chosen)
+ const group=groups.find(c=>c.id===chosen)
  const lastGroup=useRef(group)
  useEffect(()=>{
   const previous=lastGroup.current
@@ -161,11 +187,11 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
    if(metadata!==analysis)store.set('analysis:'+key,JSON.stringify(metadata))
   }catch{msg('Local save failed. Export a CSV before leaving.')}
  }
- function applyHits(hits:Detection[],match?:Match){
-  const merged=mergeDetections(marks,hits,analysis.dismissed)
+ function applyHits(merged:Mark[],match?:Match){
   if(!merged.some(m=>m.id===chosen)){if(group||pick||pickedRound)clearRange();choose('')}
   by('All');show(match?.rounds.length?'rounds':'markers')
-  update(merged,{...analysis,complete:true,match},match?.rounds.length?match.mode+' · '+match.rounds.length+' rounds · Click a round to select live play. Ace and clutch labels are estimates.':hits.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
+  set(merged);saveAnalysis({...analysis,complete:true,match})
+  msg(match?.rounds.length?match.mode+' · '+match.rounds.length+' rounds · Click a round to select live play. Ace and clutch labels are estimates.':merged.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
  }
  function correct(m:Mark,patch?:Partial<Mark>){
   const metadata=automatic(m)?{...analysis,dismissed:[...analysis.dismissed,{kind:m.kind,time:m.time}]}:analysis
@@ -405,7 +431,8 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  </section>
  <aside>
  {!demo&&needsTools&&<div className="analysis"><div><b>Automatic detection</b><small>FFmpeg required</small></div><button onClick={openSetup}>Set up FFmpeg</button></div>}
- {!demo&&!needsTools&&<Analysis mode={analysis.match?.mode} path={vod.path} marks={marks} complete={analysis.complete} apply={applyHits} message={msg}/>}
+ {!demo&&!needsTools&&<Analysis mode={analysis.match?.mode} vod={vod} marks={marks} complete={analysis.complete} apply={applyHits}/>}
+ <div className="panel-title">{tab==="best"?"Best Moments":tab==="rounds"?"Rounds":tab==="multi"?"Multi-kills":"Event markers"}</div>
  <div className="review-tabs">
  <button aria-pressed={tab==='markers'} onClick={()=>show('markers')}>Markers <b>{visible.length}</b></button>
  <button aria-pressed={tab==='multi'} onClick={()=>show('multi')}>Multi-kills <b>{groups.length}</b></button>

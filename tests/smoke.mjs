@@ -108,11 +108,21 @@ try{
          return commit()
        }
        if(cmd==='all_state')return {...rows}
+       if(cmd==='save_review_state'){
+         rows[args.key]=args.marks
+         rows['analysis:'+args.key]=args.analysis
+         return commit()
+       }
        if(cmd==='save_state'){
          rows[args.key]=args.value
          return commit()
        }
        if(cmd==='player_fullscreen'){window.full=args.enabled;return}
+       if(cmd==='check_updates'){
+         window.checked=(window.checked||0)+1
+         if(window.checked===1)throw Error('Offline')
+         return {current:'0.5.0-alpha.5',latest:'0.5.0-alpha.6',available:true,prerelease:true}
+       }
        if(cmd==='library_path')return library()
        if(cmd==='choose_library'){
          if(window.pickLibrary)sessionStorage.setItem('library',window.pickLibrary)
@@ -149,11 +159,13 @@ try{
        if(cmd==='list_vods'){
          const vod=(name,size,modified)=>({name,path:library()+'\\'+name,size,modified})
          // Alpha has the same name and timestamp in both folders, but is a different file.
+         if(window.addedSize)return [vod('Fresh.mp4',window.addedSize,3),vod('Beta.mp4',2000,2),vod('Alpha.mp4',4000,1)]
          return library()===original
            ?[vod('Beta.mp4',2000,2),vod('Alpha.mp4',4000,1)]
            :[vod('Gamma.mp4',3000,3),vod('Alpha.mp4',4000,1)]
        }
        if(cmd==='analyze_vod'){
+         if(window.tracking)window.tracking.push([args.path,args.expectedModified,args.expectedSize,args.gpu])
          if(!args.jobId||window.pending)throw Error('Invalid scan request')
          const send=callbacks.get(args.onProgress.id)
          if(args.path===original+'\\Beta.mp4'&&window.detections){
@@ -617,6 +629,68 @@ try{
    assert.equal(await shot.inputValue(),'true')
    console.log(mode,'round navigation and reload passed',rounds.length,'rounds,',groups,'multi-kills,',expected.kills,'kills,',expected.deaths,'deaths')
  }
+ // A fresh mock database exercises queued work without real exports or user state.
+ await p.clock.install()
+ await p.evaluate(()=>sessionStorage.clear())
+ await p.reload()
+ await p.getByTitle('Alpha.mp4').waitFor()
+ await p.getByRole('button',{name:'Setup',exact:true}).click()
+ const checkButton=setup.getByRole('button',{name:'Check for updates'})
+ assert.equal(await p.evaluate(()=>window.checked),undefined)
+ await checkButton.click()
+ await setup.getByText(/Offline/).waitFor()
+ await checkButton.click()
+ await setup.getByText(/New preview v0.5.0-alpha.6/).waitFor()
+ await setup.getByLabel('Use hardware decoding when available').uncheck()
+ await setup.getByRole('button',{name:'Done'}).click()
+ await p.evaluate(()=>{window.tracking=[];window.detections=[{kind:'Kill',time:4}]})
+ await p.getByLabel('Sort recordings').selectOption('Largest')
+ await p.getByRole('button',{name:'Analyze new (2)'}).click()
+ const panel=p.locator('.queue-panel')
+ await panel.getByText(/1 waiting/).waitFor()
+ await checkFit([p.locator('.rc-views'),panel,p.locator('.recording-slot').first()],compact)
+ await p.getByRole('button',{name:'Cancel analysis of Beta.mp4'}).click()
+ await panel.getByText(/0 waiting/).waitFor()
+ await p.getByRole('button',{name:'Analyze Beta.mp4'}).click()
+ await p.getByTitle('Alpha.mp4').click()
+ await p.locator('progress[value="37"]').waitFor()
+ await p.locator('.jump').first().click()
+ await p.getByLabel('Marker note').fill('During scan')
+ await p.locator('header').getByRole('button',{name:'Recordings'}).click()
+ await panel.getByText(/1 waiting/).waitFor()
+ await p.getByTitle('Beta.mp4').click()
+ await p.getByText(/Queued · 2/).waitFor()
+ await p.evaluate(()=>window.pending.finish())
+ await again.waitFor()
+ assert.equal(await p.locator('.jump').count(),1)
+ assert.deepEqual(await p.evaluate(()=>window.tracking),[
+  [original+'\\Alpha.mp4',1,4000,false],[original+'\\Beta.mp4',2,2000,false]
+ ])
+ assert.equal((await markers())[0].note,'During scan')
+ await p.locator('header').getByRole('button',{name:'Recordings'}).click()
+ await p.getByRole('button',{name:'Analyze again Alpha.mp4'}).click()
+ await p.getByRole('button',{name:'Analyze again Beta.mp4'}).click()
+ await panel.getByRole('button',{name:'Cancel all'}).click()
+ await panel.waitFor({state:'hidden'})
+ assert.equal((await markers())[0].note,'During scan')
+ assert.equal(await p.evaluate(()=>window.tracking.length),3)
+ await p.evaluate(()=>{window.addedSize=100})
+ await p.clock.fastForward(12001)
+ assert.equal(await p.getByTitle('Fresh.mp4').count(),0)
+ await p.evaluate(()=>{window.addedSize=500})
+ await p.clock.fastForward(12001)
+ assert.equal(await p.getByTitle('Fresh.mp4').count(),0)
+ await p.clock.fastForward(12001)
+ await p.getByTitle('Fresh.mp4').waitFor()
+ assert.equal(await p.evaluate(()=>window.tracking.length),3)
+ await p.getByRole('button',{name:'Analyze new (1)'}).click()
+ await panel.getByText(/Unexpected recording/).waitFor()
+ await p.getByRole('button',{name:'Dismiss analysis errors'}).click()
+ await p.evaluate(()=>{window.addedSize=0})
+ await p.clock.fastForward(12001)
+ await p.getByTitle('Fresh.mp4').waitFor({state:'detached'})
+ console.log('Growing MP4, automatic discovery, removal and scan errors passed')
+ console.log('Queue, navigation, cancellation, concurrent edits, hardware preference and opt-in updates passed')
  assert.deepEqual(errors,[])
  console.log('Library, practice review, desktop/compact layouts and mocked analysis passed')
 }finally{await browser?.close();server.httpServer.close()}

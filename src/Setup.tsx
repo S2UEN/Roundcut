@@ -1,6 +1,8 @@
+import * as store from './store'
 import {useEffect,useRef,useState} from 'react'
 import {Channel,invoke} from '@tauri-apps/api/core'
 import {CheckCircle2,Download,ExternalLink,FolderOpen,ScanLine,X} from 'lucide-react'
+import {Updates} from './Updates'
 import './setup.css'
 
 export type ToolsStatus={directory:string|null,source:'bundled'|'managed'|'selected'|'missing',detected:string[],selected:string|null}
@@ -13,6 +15,7 @@ type Props={
 }
 
 export function Setup({folder,count,error,tools,toolError,refresh,setTools,close,reviewing}:Props){
+ const [gpu,enableGPU]=useState(()=>store.get('roundcut:gpu')!=='off')
  const ref=useRef<HTMLDialogElement>(null)
  const [busy,working]=useState(false),[message,report]=useState('')
  const [progress,showProgress]=useState('')
@@ -84,6 +87,13 @@ export function Setup({folder,count,error,tools,toolError,refresh,setTools,close
    <small>For manual setup, extract the Essentials ZIP and choose its bin folder containing ffmpeg.exe and ffprobe.exe. Manual download opens gyan.dev in your browser.</small>
   </div>
   {message&&<p role="alert">{message}</p>}
+  <div className="setup-block">
+   <label className="gpu-pref"><input type="checkbox" checked={gpu} onChange={e=>{
+    enableGPU(e.target.checked);store.set('roundcut:gpu',e.target.checked?'auto':'off')
+   }}/>Use hardware decoding when available</label>
+   <small>Applies to the next scan. Turn off to use the CPU while the GPU is busy.</small>
+  </div>
+  <Updates disabled={busy}/>
   <div className="row"><small>{busy?'Working…':'Changes are saved on this PC.'}</small><div className="grow"/><button className="primary" disabled={busy} onClick={close}>Done</button></div>
  </dialog>
 }

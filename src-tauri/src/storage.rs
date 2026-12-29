@@ -83,6 +83,22 @@ pub fn all_state() -> Result<Entries, String> {
     read_all(&open()?).map_err(|e| e.to_string())
 }
 
+// A finished scan must never leave markers and round metadata out of sync.
+fn save_review(db: &mut Connection, key: &str, marks: &str, analysis: &str) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    put(&tx, key, marks)?;
+    put(&tx, &format!("analysis:{key}"), analysis)?;
+    tx.commit()
+}
+
+#[tauri::command]
+pub fn save_review_state(key: String, marks: String, analysis: String) -> Result<(), String> {
+    if !key.starts_with("review:") || !allowed(&key) {
+        return Err("Invalid recording key.".into());
+    }
+    save_review(&mut open()?, &key, &marks, &analysis).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn save_state(key: String, value: String) -> Result<(), String> {
     if !allowed(&key) {
@@ -99,6 +115,18 @@ pub fn migrate_state(entries: Entries) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_results_are_atomic() {
+        let mut db = Connection::open_in_memory().unwrap();
+        setup(&db).unwrap();
+        save_review(&mut db, "review:test", "old", "first").unwrap();
+        db.execute_batch("CREATE TRIGGER reject BEFORE UPDATE ON state WHEN NEW.key LIKE 'analysis:%' BEGIN SELECT RAISE(ABORT,'fail'); END;").unwrap();
+        assert!(save_review(&mut db, "review:test", "new", "second").is_err());
+        let rows = read_all(&db).unwrap();
+        assert_eq!(rows["review:test"], "old");
+        assert_eq!(rows["analysis:review:test"], "first");
+    }
 
     #[test]
     fn upgrades_once_without_overwriting_edits_or_restoring_deleted_markers() {

@@ -1,4 +1,6 @@
-import {useLayoutEffect, useRef, useState} from 'react'
+import {useLayoutEffect,useSyncExternalStore} from 'react'
+import * as store from './store'
+import {reviewKey,sameFile,type Vod} from './watch'
 import {Channel, invoke} from '@tauri-apps/api/core'
 import {ScanLine} from 'lucide-react'
 import type {Mark} from './review'
@@ -39,81 +41,139 @@ export function mergeDetections(marks:Mark[], hits:Detection[], dismissed:Point[
   return keep.sort((a,b)=>a.time-b.time)
 }
 
-type Props = {
-  path:string
+export type Job={vod:Vod,id:string,progress:number,state:'waiting'|'running'|'stopping'|'saving'}
+type Failure={vod:Vod,message:string}
+type Snapshot={jobs:Job[],errors:Failure[],revision:number}
+type Applied={key:string,marks:Mark[],match?:Match}
+const completed=new Set<(event:Applied)=>void>()
+const changes=new Set<()=>void>()
+let snapshot:Snapshot={jobs:[],errors:[],revision:0}
+function publish(patch:Partial<Snapshot>){
+  snapshot={...snapshot,...patch}
+  changes.forEach(f=>f())
+}
+const subscribe=(notify:()=>void)=>{changes.add(notify);return ()=>{changes.delete(notify)}}
+export function useQueue(){return useSyncExternalStore(subscribe,()=>snapshot)}
+export function scanned(vod:Vod){
+  const value=store.get('analysis:'+reviewKey(vod))
+  try{return !!value&&JSON.parse(value)?.complete===true}catch{return false}
+}
+
+export function enqueue(files:Vod[]){
+  const paths=new Set(snapshot.jobs.map(job=>job.vod.path))
+  const added:Job[]=[]
+  for(const vod of files){
+    if(!vod.path||paths.has(vod.path))continue
+    paths.add(vod.path)
+    added.push({vod,id:crypto.randomUUID(),progress:0,state:'waiting'})
+  }
+  if(!added.length)return
+  publish({jobs:[...snapshot.jobs,...added],errors:snapshot.errors.filter(e=>!paths.has(e.vod.path))})
+  void drain()
+}
+
+function replace(job:Job,patch:Partial<Job>){
+  publish({jobs:snapshot.jobs.map(j=>j.id===job.id?{...j,...patch}:j)})
+}
+export function clearErrors(){publish({errors:[]})}
+export async function cancel(request:Job){
+  const job=snapshot.jobs.find(j=>j.id===request.id)
+  if(!job)return
+  if(job.state==='waiting'){
+    publish({jobs:snapshot.jobs.filter(j=>j.id!==job.id)})
+    return
+  }
+  if(job.state!=='running')return
+  replace(job,{state:'stopping'})
+  try{await invoke('cancel_analysis',{jobId:job.id})}
+  catch(e){
+    // Discard results locally even if native cancellation arrived too late.
+    if(snapshot.jobs[0]?.id===job.id)publish({errors:[...snapshot.errors,{vod:job.vod,message:'Waiting for decoder to stop. '+String(e)}]})
+  }
+}
+export function cancelAll(){
+  const active=snapshot.jobs[0]
+  publish({jobs:active?[active]:[]})
+  if(active)void cancel(active)
+}
+
+function commit(vod:Vod,report:Report|Detection[]){
+  const key=reviewKey(vod)
+  // Read at completion so edits made while this file was queued are kept.
+  const existing=JSON.parse(store.get(key)??'[]')
+  const metadata=JSON.parse(store.get('analysis:'+key)??'{}')
+  const {hits,match}=splitReport(report)
+  const dismissed=metadata.dismissed??[]
+  const marks=mergeDetections(existing,hits,dismissed)
+  const saved=store.saveReview(key,JSON.stringify(marks),JSON.stringify({...metadata,complete:true,match,dismissed}))
+  completed.forEach(f=>f({key,marks,match}))
+  return saved
+}
+
+// One decoder at a time for the entire desktop session, independent of
+// navigation. Never start another job until the canceled decoder exits.
+let draining=false
+async function drain(){
+  if(draining)return
+  draining=true
+  try{
+    while(snapshot.jobs.length){
+      const job=snapshot.jobs[0],{vod,id}=job
+      replace(job,{state:'running'})
+      try{
+        const onProgress=new Channel<number>(value=>{
+          const active=snapshot.jobs[0]
+          if(active?.id===id&&active.state==='running'&&Number.isFinite(value)&&value>active.progress)
+            replace(active,{progress:Math.min(100,value)})
+        })
+        const report=await invoke<Report|Detection[]>('analyze_vod',{
+          path:vod.path,expectedModified:vod.modified,expectedSize:vod.size,gpu:store.get('roundcut:gpu')!=='off',jobId:id,onProgress
+        })
+        if(snapshot.jobs[0]?.state!=='stopping'){
+          replace(job,{state:'saving',progress:100})
+          await commit(vod,report)
+          publish({revision:snapshot.revision+1})
+        }
+      }catch(error){
+        if(snapshot.jobs[0]?.state!=='stopping')
+          publish({errors:[...snapshot.errors,{vod,message:String(error)}]})
+      }finally{
+        publish({jobs:snapshot.jobs.filter(j=>j.id!==id)})
+      }
+    }
+  }finally{draining=false}
+}
+
+type Props={
+  vod:Vod
   complete:boolean
   marks:Mark[]
   mode?:string
-  apply:(hits:Detection[],match?:Match)=>void
-  message:(text:string)=>void
+  apply:(marks:Mark[],match?:Match)=>void
 }
-
-export function Analysis({path,mode,complete,marks,apply,message}:Props){
-  const [progress,setProgress]=useState<number|null>(null)
-  const [stopping,setStopping]=useState(false)
-  const job=useRef<{jobId:string,canceled:boolean}|null>(null)
-  // Notes, stars and manual corrections can change during the native scan.
-  const latest=useRef(apply)
-  useLayoutEffect(()=>{latest.current=apply})
-  useLayoutEffect(()=>()=> {
-    const active=job.current
-    job.current=null
-    if(active&&!active.canceled)void invoke('cancel_analysis',{jobId:active.jobId}).catch(()=>{})
-  },[])
-
-  async function start(){
-    if(job.current)return
-    const active={jobId:crypto.randomUUID(),canceled:false}
-    job.current=active
-    setProgress(0)
-    message('')
-    try {
-      const onProgress=new Channel<number>(n=>{
-        if(job.current===active&&!active.canceled&&Number.isFinite(n))
-          setProgress(Math.max(0,Math.min(100,Math.floor(n))))
-      })
-      const result=await invoke<Report|Detection[]>('analyze_vod',{path,jobId:active.jobId,onProgress})
-      const {hits,match}=splitReport(result)
-      if(job.current===active&&!active.canceled)latest.current(hits,match)
-    }catch(error){
-      if(job.current===active&&!active.canceled)message('Analysis failed. '+String(error))
-    }finally{
-      if(job.current===active){
-        if(active.canceled)message('Analysis canceled. Existing markers kept.')
-        job.current=null
-        setProgress(null)
-        setStopping(false)
-      }
-    }
-  }
-  async function cancel(){
-    const active=job.current
-    if(!active||active.canceled)return
-    active.canceled=true
-    setStopping(true)
-    try {await invoke('cancel_analysis',{jobId:active.jobId})}
-    catch(error){
-      if(job.current===active){
-        active.canceled=false
-        setStopping(false)
-        message('Could not stop analysis. '+String(error))
-      }
-    }
-  }
+export function Analysis({vod,mode,complete,marks,apply}:Props){
+  const {jobs,errors}=useQueue()
+  const job=jobs.find(j=>sameFile(j.vod,vod))
+  const error=errors.find(e=>sameFile(e.vod,vod))
+  useLayoutEffect(()=>{
+    const receive=(event:Applied)=>{if(event.key===reviewKey(vod))apply(event.marks,event.match)}
+    completed.add(receive)
+    return ()=>{completed.delete(receive)}
+  },[vod,apply])
   const kills=marks.filter(m=>m.kind==='Kill').length
   const deaths=marks.filter(m=>m.kind==='Death').length
   return <div className="analysis">
-    {progress===null?<><div>
+    {!job?<><div>
       <b>{complete?kills+' kills · '+deaths+' deaths':'Kills & deaths'}</b>
-      <small>{mode??'1080p · Feed & rounds'}</small>
+      <small title={error?.message}>{error?'Failed · '+error.message:mode??'1080p · Feed & rounds'}</small>
     </div>
-    <button title="Scan locally for rounds, weapons, headshots and highlights. Manual markers, notes and stars are kept." onClick={start}>
+    <button title="Scan locally for rounds, weapons, headshots and highlights. Manual markers, notes and stars are kept." onClick={()=>enqueue([vod])}>
       <ScanLine/>{complete?'Analyze again':'Analyze'}
     </button></>:<>
-      <div><b>{stopping?'Stopping…':'Analyzing · '+progress+'%'}</b>
-        <progress aria-label="Analysis progress" value={progress} max={100}/>
+      <div><b>{job.state==='stopping'?'Stopping…':job.state==='saving'?'Saving…':job.state==='waiting'?'Queued · '+(jobs.indexOf(job)+1):'Analyzing · '+job.progress+'%'}</b>
+        <progress aria-label="Analysis progress" value={job.progress} max={100}/>
       </div>
-      <button disabled={stopping} onClick={cancel}>Cancel</button>
+      <button disabled={job.state==='stopping'||job.state==='saving'} onClick={()=>cancel(job)}>Cancel</button>
     </>}
   </div>
 }

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod updates;
 mod storage;
 mod library;
 mod tools;
@@ -121,13 +122,20 @@ fn export(root: &Path, name: &str, content: &str) -> io::Result<PathBuf> {
 }
 
 #[tauri::command]
-fn list_vods(app: tauri::AppHandle) -> Result<Vec<Vod>, String> {
+async fn list_vods(app: tauri::AppHandle, known_paths: Option<Vec<String>>) -> Result<Vec<Vod>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_local(app, known_paths.unwrap_or_default()))
+        .await.map_err(|err| err.to_string())?
+}
+
+fn list_local(app: tauri::AppHandle, known_paths: Vec<String>) -> Result<Vec<Vod>, String> {
     use tauri::Manager;
     let root = library::root()?;
     let videos = scan(&root).map_err(|err| format!("Could not read {}. {err}", root.display()))?;
     // Never grant an entire folder (or a glob supplied by the renderer).
     let scope = app.asset_protocol_scope();
+    let known: std::collections::HashSet<_> = known_paths.into_iter().collect();
     for video in &videos {
+        if known.contains(&video.path) { continue; }
         scope.allow_file(&video.path).map_err(|err| err.to_string())?;
     }
     Ok(videos)
@@ -157,9 +165,9 @@ async fn player_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Resul
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
+        .invoke_handler(tauri::generate_handler![updates::check_updates, updates::open_releases, player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
             library::library_path, library::choose_library, open_ffmpeg_download, tools::install_ffmpeg, tools::tools_status, tools::use_tools, tools::choose_tools,
-            storage::load_state, storage::save_state, storage::migrate_state, storage::all_state, export::export_clips])
+            storage::load_state, storage::save_state, storage::save_review_state, storage::migrate_state, storage::all_state, export::export_clips])
         .run(tauri::generate_context!())
         .expect("Could not start Roundcut");
 }

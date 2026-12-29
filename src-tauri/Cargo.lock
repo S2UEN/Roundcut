@@ -2305,9 +2305,10 @@ dependencies = [
 
 [[package]]
 name = "roundcut"
-version = "0.5.0-alpha.4"
+version = "0.5.0-alpha.5"
 dependencies = [
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
