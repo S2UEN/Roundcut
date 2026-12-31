@@ -4,15 +4,23 @@ import * as store from './store'
 
 export function usePlayer(video:RefObject<HTMLVideoElement|null>,msg:(message:string)=>void){
  const [wide,theater]=useState(false),[full,fullscreen]=useState(false)
- const [volume,adjust]=useState(()=>Number(store.get('roundcut:volume')??1))
- const [mute,muteSet]=useState(false)
+ const [volume,adjust]=useState(()=>{
+  const saved=Number(store.get('roundcut:volume')??1)
+  return Number.isFinite(saved)&&saved>=0&&saved<=1?saved:1
+ })
+ const [mute,muteSet]=useState(()=>store.get('roundcut:muted')==='yes')
+ function setMuted(value:boolean){
+  if(value===mute)return
+  muteSet(value)
+  store.set('roundcut:muted',value?'yes':'no')
+ }
  useEffect(()=>{if(video.current)video.current.volume=volume},[volume,video])
  function changeVolume(v:number){
-  adjust(v);muteSet(false);store.set('roundcut:volume',String(v))
+  adjust(v);setMuted(false);store.set('roundcut:volume',String(v))
  }
  function toggleSound(){
   if(!volume)changeVolume(1)
-  else muteSet(!mute)
+  else setMuted(!mute)
  }
  useEffect(()=>{
   if(isTauri())return

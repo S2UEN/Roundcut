@@ -11,6 +11,9 @@ let writes = Promise.resolve()
 
 async function start() {
   if (!isTauri()) return
+  const fault=(kind:'error'|'rejection')=>void invoke('log_fault',{kind}).catch(()=>{})
+  window.addEventListener('error',()=>fault('error'))
+  window.addEventListener('unhandledrejection',()=>fault('rejection'))
   const entries: Record<string, string> = {}
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i)
@@ -20,10 +23,10 @@ async function start() {
   }
   // Existing SQLite rows always win. Leave the old WebView data intact as a
   // recovery copy, and never mirror subsequent edits back into that copy.
-  if (Object.keys(entries).length) await invoke('migrate_state', {entries})
+  const restored=Object.keys(entries).length>0 && (await invoke<number>('migrate_state', {entries}))===-1
   const rows = await invoke<Record<string, string>>('all_state')
   if (!rows || typeof rows !== 'object' || Array.isArray(rows) ||
-      Object.keys(entries).some(key => typeof rows[key] !== 'string')) {
+      (!restored && Object.keys(entries).some(key => typeof rows[key] !== 'string'))) {
     throw new Error('Incomplete library migration. Original browser data was kept.')
   }
   for (const [key, value] of Object.entries(rows)) {
@@ -43,6 +46,10 @@ export function initialize(): Promise<void> {
 function check(key: string) {
   if (!owns.test(key)) throw new Error('Invalid Roundcut storage key.')
   if (isTauri() && !initialized) throw new Error('Library is not ready.')
+}
+
+export function reviewKeys(){
+  return [...cache.keys()].filter(key=>key.startsWith('review:'))
 }
 
 export function get(key: string): string | null {

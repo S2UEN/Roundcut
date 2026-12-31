@@ -20,9 +20,10 @@ import {createRoot} from 'react-dom/client'
 import {convertFileSrc,invoke,isTauri} from '@tauri-apps/api/core'
 import {Star,Play,Pause,RotateCcw,RotateCw,Trash2,Clapperboard,Keyboard,ArrowLeft,HardDrive,X,CirclePlay,RefreshCw,Download,Crosshair,Volume2,VolumeX,ChevronDown,Timer} from 'lucide-react'
 import {csv,xml,markerLabel,ranges,reviewTime,type Mark} from './review'
-import {Analysis,automatic,cancelAll} from './Analysis'
+import {Analysis,automatic,cancelAll,loadQueue} from './Analysis'
 import './style.css'
-import {Library} from './Library'
+import {Library,displayName} from './Library'
+import {RecoveryStartup} from './Recovery'
 import './clipping.css'
 import './player.css'
 import './cinematic.css'
@@ -101,7 +102,7 @@ function App(){
  return <>{vod?<main className="studio">
  <header>{brand}<button disabled={locked} onClick={()=>{start(null);select(null)}}><ArrowLeft size={16}/>{heading}</button>
  <label><select disabled={locked} aria-label="Recording" value={vod.path} onChange={e=>{start(null);select(files.find(f=>f.path===e.target.value)??sample)}}>
- {files.map(f=><option key={f.path} value={f.path}>{f.name}</option>)}<option value="">Practice timeline</option></select><ChevronDown size={17}/></label>
+ {files.map(f=><option key={f.path} value={f.path}>{displayName(f)}</option>)}<option value="">Practice timeline</option></select><ChevronDown size={17}/></label>
  <div className="grow"/>{shortcuts}</header>
  <Review needsTools={needsTools} openSetup={openSetup} key={vod.path+vod.modified} vod={vod} initial={initial} clips={clips} lock={lock} prefs={prefs} collections={[...new Set(clips.map(c=>c.collection).filter(Boolean))]} saveClip={clip=>update([clip,...clips.filter(c=>c.id!==clip.id)])}/></main>:
  <div className="shell"><nav>{brand}
@@ -121,12 +122,12 @@ function App(){
  <main className="libraryMain"><div className="libheading"><h1>{heading}</h1><div className="grow"/>
  <button disabled={busy||locked} onClick={refresh} title="Refresh recordings"><RefreshCw size={15}/>{busy?'Scanning…':'Refresh'}</button></div>
  {watchError&&<p role="status">{watchError}</p>}
- <QueuePanel/>
+ <QueuePanel files={files} disabled={busy||needsTools}/>
  {isTauri()&&!busy&&(error||!folder||needsTools||(!files.length&&!high&&!stars))&&<div className="setup-hint">
  <p>{error||!folder?'Choose your OBS recording folder to load local MP4s.':!files.length?'No MP4s found. Choose a folder or refresh after recording.':'Set up FFmpeg for automatic detection and MP4 export.'}</p>
  <button className="primary" disabled={locked} onClick={openSetup}>{error||!folder||!files.length?'Set up recordings':'Set up FFmpeg'}</button></div>}
- {high?<Highlights key={folder} folder={folder} needsTools={needsTools} openSetup={openSetup} clips={clips} update={update} lock={lock} available={c=>!!source(c)} open={c=>{start(c);select(source(c)!)}}/>:<Library key={folder} canScan={isTauri()&&!needsTools&&!busy} files={files} sample={sample} open={select} favorites={stars}/>}</main></div>}
- {setup&&<Setup folder={folder} count={files.length} error={error} tools={tools} toolError={toolError} refresh={refresh} setTools={v=>{setTools(v);toolsWarn('')}} close={()=>configureApp(false)} reviewing={!!vod}/>}
+ {high?<Highlights key={folder} folder={folder} needsTools={needsTools} openSetup={openSetup} clips={clips} update={update} lock={lock} available={c=>!!source(c)} open={c=>{start(c);select(source(c)!)}}/>:<Library key={folder} prefs={prefs} canScan={isTauri()&&!needsTools&&!busy} files={files} sample={sample} open={select} favorites={stars}/>}</main></div>}
+ {setup&&<Setup files={files} folder={folder} count={files.length} error={error} tools={tools} toolError={toolError} refresh={refresh} setTools={v=>{setTools(v);toolsWarn('')}} close={()=>configureApp(false)} reviewing={!!vod}/>}
  {failure&&<div role="alert" className="failure">{failure}</div>}
  {options&&<Options prefs={prefs} close={()=>settings(false)} save={v=>{configure(v);store.set('roundcut:settings',JSON.stringify(v))}}/>}
  {help&&<Shortcuts close={()=>show(false)}/>}</>
@@ -138,7 +139,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   const stored:Mark[]=JSON.parse(store.get(key)??'[]')
   return stored.filter(m=>m&&typeof m.id==='string'&&Number.isFinite(m.time)).sort((a,b)=>a.time-b.time)
  })
- const [analysis,saveAnalysis]=useState<{complete:boolean,match?:Match,dismissed:Pick<Mark,'kind'|'time'>[]}>(()=>{
+ const [analysis,saveAnalysis]=useState<{complete:boolean,match?:Match,removed?:Mark,modeOverride?:string,dismissed:Pick<Mark,'kind'|'time'>[]}>(()=>{
   if(!demo){
    const saved=store.get('analysis:'+key)
    if(saved)return JSON.parse(saved)
@@ -156,7 +157,10 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  const {rounds}=summary
  const best=useMemo(()=>smartHighlights(marks,rounds,d,prefs),[marks,rounds,d,prefs])
  const pick=best.find(h=>h.id===chosen)
- const mode=analysis.match?.mode??'Standard'
+ const mode=analysis.modeOverride??analysis.match?.mode??'Standard'
+ function changeMode(value:string){
+  update(marks,{...analysis,modeOverride:value||undefined},value?'Mode set to '+value+'. Round results stay unchanged.':'Using the detected game mode.')
+ }
  const groups=useMemo(()=>rounds.length?summary.groups:chains(marks,prefs.gap),[summary,rounds,marks,prefs.gap])
  function jumpRound(r:Round){
   if(!d)return
@@ -183,14 +187,15 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
   set([...next].sort((a,b)=>a.time-b.time));msg(notice)
   saveAnalysis(metadata)
   if(!demo)try{
-   store.set(key,JSON.stringify(next))
-   if(metadata!==analysis)store.set('analysis:'+key,JSON.stringify(metadata))
+   if(metadata!==analysis){
+    void store.saveReview(key,JSON.stringify(next),JSON.stringify(metadata))?.catch(e=>msg(String(e)))
+   }else store.set(key,JSON.stringify(next))
   }catch{msg('Local save failed. Export a CSV before leaving.')}
  }
  function applyHits(merged:Mark[],match?:Match){
   if(!merged.some(m=>m.id===chosen)){if(group||pick||pickedRound)clearRange();choose('')}
   by('All');show(match?.rounds.length?'rounds':'markers')
-  set(merged);saveAnalysis({...analysis,complete:true,match})
+  set(merged);saveAnalysis(JSON.parse(store.get('analysis:'+key)!))
   msg(match?.rounds.length?match.mode+' · '+match.rounds.length+' rounds · Click a round to select live play. Ace and clutch labels are estimates.':merged.length?'Analysis complete. Check Auto markers before exporting.':'No kills or deaths detected. Check the HUD and recording resolution.')
  }
  function correct(m:Mark,patch?:Partial<Mark>){
@@ -202,8 +207,24 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
    if(revised.kind!=='Kill'){delete revised.weapon;delete revised.headshot}
    kept.push(revised)
    choose(revised.id);by('All');rangeSet(suggest(revised.time,d,prefs));repeat(false)
-  }else {choose('');clearRange()}
+  }else {
+   choose('');clearRange()
+   update(kept,{...metadata,removed:m},'Removed '+m.kind+' at '+clock(m.time)+'.')
+   return
+  }
   update(kept,metadata)
+ }
+ function undoDelete(){
+  const removed=analysis.removed
+  if(!removed)return
+  const dismissed=analysis.dismissed.slice()
+  if(automatic(removed)){
+   const index=dismissed.findIndex(p=>p.time===removed.time&&p.kind===removed.kind)
+   if(index>=0)dismissed.splice(index,1)
+  }
+  const next=marks.filter(m=>m.id!==removed.id&&!(automatic(m)&&!m.favorite&&!m.note&&m.time===removed.time&&m.kind===removed.kind))
+  update([...next,removed],{...analysis,dismissed,removed:undefined},'Marker restored.')
+  by('All');show('markers');choose(removed.id)
  }
  function labelKill(m:Mark,patch:Pick<Mark,'weapon'|'headshot'>){
   // A corrected kill is matched once on rescan, without also dismissing its neighbour.
@@ -431,7 +452,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  </section>
  <aside>
  {!demo&&needsTools&&<div className="analysis"><div><b>Automatic detection</b><small>FFmpeg required</small></div><button onClick={openSetup}>Set up FFmpeg</button></div>}
- {!demo&&!needsTools&&<Analysis mode={analysis.match?.mode} vod={vod} marks={marks} complete={analysis.complete} apply={applyHits}/>}
+ {!demo&&!needsTools&&<Analysis mode={analysis.modeOverride??analysis.match?.mode} vod={vod} marks={marks} complete={analysis.complete} apply={applyHits}/>}
  <div className="panel-title">{tab==="best"?"Best Moments":tab==="rounds"?"Rounds":tab==="multi"?"Multi-kills":"Event markers"}</div>
  <div className="review-tabs">
  <button aria-pressed={tab==='markers'} onClick={()=>show('markers')}>Markers <b>{visible.length}</b></button>
@@ -439,7 +460,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  {!!rounds.length&&<button aria-pressed={tab==='rounds'} onClick={()=>show('rounds')}>Rounds <b>{rounds.length}</b></button>}
  <button aria-pressed={tab==='best'} title="Best moments ranked by highlight score" aria-label="Best moments" onClick={()=>show('best')}>Best <b>{best.length}</b></button></div>
  {tab==='rounds'||tab==='best'?null:tab==='multi'?<div className="chain-gap">{rounds.length?'All kills in the same round':'Up to '+prefs.gap+'s between kills'}</div>:<div className="marker-filter"><select aria-label="Filter markers" value={filter} onChange={e=>by(e.target.value)}>{['All','Stars',...(demo?[]:['Auto','Headshots']),...Object.keys(colors)].map(k=><option key={k}>{k}</option>)}</select></div>}
- {tab==='best'?<BestMoments items={best} chosen={chosen} jump={jumpBest} saved={h=>!!savedRange(h)} save={h=>bookmark(h.id,bestClip(h))} demo={demo}/>:tab==='rounds'?<Rounds {...roundProps}/>:tab==='multi'?<ChainList chains={groups} chosen={chosen} jump={jumpChain} save={keep} saved={c=>!!saved(c)} disabled={!d||demo}/>:<div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
+ {tab==='best'?<BestMoments items={best} chosen={chosen} jump={jumpBest} saved={h=>!!savedRange(h)} save={h=>bookmark(h.id,bestClip(h))} demo={demo}/>:tab==='rounds'?<Rounds {...roundProps} changeMode={changeMode} detected={analysis.match?.mode} override={analysis.modeOverride}/>:tab==='multi'?<ChainList chains={groups} chosen={chosen} jump={jumpChain} save={keep} saved={c=>!!saved(c)} disabled={!d||demo}/>:<div className="list">{visible.map(m=><div className={'row '+(chosen===m.id?'active':'')} key={m.id}>
  <button className="jump" {...markerProps(m)}><i style={{background:colors[m.kind]}}/><b>{clock(m.time)}</b><span>{m.kind}{(m.weapon||m.headshot)&&<em>{[m.weapon,m.headshot?'HS':''].filter(Boolean).join(' · ')}</em>}</span>{automatic(m)&&<small>Auto</small>}</button>
  <button className={m.favorite?'star':''} title="Toggle favorite" onClick={()=>change(m,{favorite:!m.favorite})}><Star fill={m.favorite?'currentColor':'none'}/></button></div>)}
  {!visible.length&&<p>No markers here yet.</p>}</div>}
@@ -453,7 +474,7 @@ function Review({needsTools,openSetup,vod,initial,prefs,saveClip,collections,cli
  <footer><strong>{cuts.length} favorite clips · {clock(cuts.reduce((a,c)=>a+c.end-c.start,0))}</strong>
  <p>Stars merge overlapping 8s before / 4s after cuts.</p>
  <div className="row"><button className="primary" disabled={!cuts.length||demo} title={demo?'Requires a recording':'FCPXML • 1080p60 stereo'} onClick={()=>save('fcpxml')}><Download/>Resolve XML</button><button disabled={!marks.length} onClick={()=>save('csv')}>CSV</button></div></footer></aside>
- <div className="info" role="status">{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Select a marker or multi-kill to suggest a clip • Drag the handles to trim • MP4 exports alongside your recordings')}</div></div>
+ <div className="info" role="status">{analysis.removed&&<button className="undo-marker" title={'Restore '+analysis.removed.kind+' at '+clock(analysis.removed.time)} onClick={undoDelete}>Undo delete</button>}{status||(demo?'Practice changes reset when you leave. Open a recording to save markers and export XML.':'Select a marker or multi-kill to suggest a clip • Drag the handles to trim • MP4 exports alongside your recordings')}</div></div>
 }
 const root=createRoot(document.getElementById('root')!)
-store.initialize().then(()=>root.render(<App/>)).catch(e=>root.render(<p role="alert">Cannot open your library. {String(e)}</p>))
+store.initialize().then(()=>{loadQueue();root.render(<App/>)}).catch(e=>root.render(<RecoveryStartup error={String(e)}/>))

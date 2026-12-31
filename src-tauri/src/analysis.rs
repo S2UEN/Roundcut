@@ -19,6 +19,7 @@ pub(crate) struct Event {
 
 #[derive(serde::Serialize)]
 pub(crate) struct Report {
+    duration:f64,
     events:Vec<Event>,
     rounds:Vec<Round>,
     mode:&'static str,
@@ -35,7 +36,7 @@ struct Scan {
 }
 
 impl Scan {
-    fn finish(self)->Report {
+    fn finish(self,duration:f64)->Report {
         let mut rounds=self.rounds.finish();
         let mode=self.hud.mode(rounds.len());
         if mode=="Team Deathmatch"{rounds.clear()}
@@ -45,7 +46,7 @@ impl Scan {
         let events=self.feed.finish_detailed().into_iter().map(|(time,kill,weapon,headshot)| Event {
             time,weapon,headshot,kind:if kill {"Kill"}else{"Death"}
         }).collect();
-        Report{events,rounds,mode,solo:self.hud.solo,opponents:self.hud.opponents,start,end}
+        Report{duration,events,rounds,mode,solo:self.hud.solo,opponents:self.hud.opponents,start,end}
     }
 }
 
@@ -171,7 +172,7 @@ fn analyze(dir:&Path, source:&Path, gpu:bool, mut progress:impl FnMut(u8)->bool,
         return Err("Recording changed during analysis. Refresh and retry.".into());
     }
     if cancelled.load(Ordering::Relaxed) || !progress(100) {return Err(CANCELLED.into())}
-    Ok(scan.finish())
+    Ok(scan.finish(seconds))
 }
 
 fn with_fallback<T>(hardware:bool, cancelled:&AtomicBool,

@@ -4,15 +4,15 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{collections::HashMap, env, fs, path::PathBuf, time::Duration};
 
-type Entries = HashMap<String, String>;
+pub(crate) type Entries = HashMap<String, String>;
 
-fn allowed(key: &str) -> bool {
+pub(crate) fn allowed(key: &str) -> bool {
     ["review:", "analysis:review:", "position:review:", "roundcut:"]
         .iter()
         .any(|prefix| key.starts_with(*prefix) && key.len() > prefix.len())
 }
 
-fn setup(db: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn setup(db: &Connection) -> rusqlite::Result<()> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS state (
@@ -22,18 +22,23 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-pub(crate) fn open() -> Result<Connection, String> {
+pub(crate) fn directory() -> Result<PathBuf, String> {
     let local = env::var_os("LOCALAPPDATA")
         .ok_or_else(|| "LOCALAPPDATA is unavailable. Cannot open the Roundcut library.".to_owned())?;
     let dir = PathBuf::from(local).join("local.roundcut.desktop");
     fs::create_dir_all(&dir).map_err(|e| format!("Cannot create library folder: {e}"))?;
+    Ok(dir)
+}
+
+pub(crate) fn open() -> Result<Connection, String> {
+    let dir = directory()?;
     let db = Connection::open(dir.join("roundcut.sqlite"))
         .map_err(|e| format!("Cannot open Roundcut database: {e}"))?;
     setup(&db).map_err(|e| format!("Cannot initialize Roundcut database: {e}"))?;
     Ok(db)
 }
 
-fn put(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+pub(crate) fn put(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     db.execute(
         "INSERT INTO state(key,value) VALUES (?1,?2)
          ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -42,7 +47,7 @@ fn put(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn read_all(db: &Connection) -> rusqlite::Result<Entries> {
+pub(crate) fn read_all(db: &Connection) -> rusqlite::Result<Entries> {
     let mut statement = db.prepare("SELECT key,value FROM state")?;
     let pairs = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     pairs.collect()
@@ -80,7 +85,9 @@ pub fn load_state(key: String) -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub fn all_state() -> Result<Entries, String> {
-    read_all(&open()?).map_err(|e| e.to_string())
+    let rows = read_all(&open()?).map_err(|e| e.to_string())?;
+    crate::recovery::automatic(&rows);
+    Ok(rows)
 }
 
 // A finished scan must never leave markers and round metadata out of sync.
@@ -96,7 +103,10 @@ pub fn save_review_state(key: String, marks: String, analysis: String) -> Result
     if !key.starts_with("review:") || !allowed(&key) {
         return Err("Invalid recording key.".into());
     }
-    save_review(&mut open()?, &key, &marks, &analysis).map_err(|e| e.to_string())
+    let mut db = open()?;
+    save_review(&mut db, &key, &marks, &analysis).map_err(|e| e.to_string())?;
+    crate::recovery::after_write(&db);
+    Ok(())
 }
 
 #[tauri::command]
@@ -104,12 +114,20 @@ pub fn save_state(key: String, value: String) -> Result<(), String> {
     if !allowed(&key) {
         return Err("Invalid Roundcut storage key.".into());
     }
-    put(&open()?, &key, &value).map_err(|e| e.to_string())
+    let db = open()?;
+    put(&db, &key, &value).map_err(|e| e.to_string())?;
+    crate::recovery::after_write(&db);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn migrate_state(entries: Entries) -> Result<usize, String> {
-    migrate(&mut open()?, entries).map_err(|e| e.to_string())
+pub fn migrate_state(entries: Entries) -> Result<i64, String> {
+    let mut db = open()?;
+    // Don't merge old WebView data back into a deliberately restored snapshot.
+    if db.table_exists(None, "roundcut_restored").map_err(|e| e.to_string())? {
+        return Ok(-1);
+    }
+    migrate(&mut db, entries).map(|n| n as i64).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

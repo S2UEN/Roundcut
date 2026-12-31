@@ -2,7 +2,7 @@
 //! player-name offsets. The killer, assists and victim can all vary in width.
 use super::{Tab, WIDTH};
 
-const WEAPONS: [&str; 8] = [
+const WEAPONS: [&str; 11] = [
     "Vandal",
     "Phantom",
     "Guardian",
@@ -11,6 +11,9 @@ const WEAPONS: [&str; 8] = [
     "Headhunter",
     "Sheriff",
     "Bandit",
+    "Ghost",
+    "Frenzy",
+    "Bulldog",
 ];
 
 #[derive(Default)]
@@ -118,13 +121,36 @@ impl Row<'_> {
             }
         }
         let (x, width) = best;
-        if !(30..=130).contains(&width) || x + width > 461 {
+        if !(22..=130).contains(&width) || x + width > 461 {
             return None;
         }
         let lit = |d: isize, y| self.white((x as isize + d) as usize, y);
         let all = |parts: &[(isize, usize)]| parts.iter().all(|&(d, y)| lit(d, y));
         let clear = |parts: &[(isize, usize)]| parts.iter().all(|&(d, y)| !lit(d, y));
         match width {
+            // Suppressor extends beyond the slide. A wide gap below the
+            // muzzle separates a Ghost from rifles with a similar span.
+            // Width 64 can also be a Vandal, so check the silhouette first.
+            w if (58..=64).contains(&w)
+                    && all(&[(4, 24), (7, 17), (20, 17), (31, 13), (42, 11), (55, 12)])
+                    && clear(&[(14, 23), (31, 18), (45, 16), (56, 16)]) =>
+            {
+                Some(8)
+            }
+            // Frenzy's long vertical magazine is offset from its grip.
+            22..=29
+                if all(&[(3, 16), (11, 11), (18, 12), (11, 18), (10, 23), (9, 26)])
+                    && clear(&[(6, 19), (2, 26), (17, 20), (23, 17)]) =>
+            {
+                Some(9)
+            }
+            // The Bulldog is a bullpup with a magazine behind the grip.
+            74..=80
+                if all(&[(2, 17), (18, 24), (20, 27), (34, 19), (56, 16), (73, 14)])
+                    && clear(&[(8, 19), (26, 24), (53, 20), (69, 18)]) =>
+            {
+                Some(10)
+            }
             64..=80
                 if all(&[(3, 19), (34, 17), (39, 22), (42, 26), (50, 11), (62, 11)])
                     && clear(&[(14, 20)])
@@ -140,13 +166,13 @@ impl Row<'_> {
                 Some(1)
             }
             90..=98
-                if all(&[(3, 19), (23, 24), (41, 19), (66, 13), (82, 12)])
+                if all(&[(2, 19), (23, 24), (41, 19), (66, 13), (82, 12)])
                     && clear(&[(12, 18), (58, 19), (83, 17)]) =>
             {
                 Some(2)
             }
             114..=121
-                if all(&[(4, 20), (42, 10), (37, 20), (60, 10), (70, 16)])
+                if all(&[(4, 20), (42, 10), (37, 20), (60, 10), (66, 16)])
                     && clear(&[(17, 26), (83, 17), (107, 19)]) =>
             {
                 Some(3)
@@ -252,6 +278,25 @@ mod tests {
                 votes.observe(&pixels, tab);
             }
             assert_eq!(votes.result(), (None, Some(true)));
+        }
+    }
+
+    #[test]
+    fn new_icons_require_grip_and_muzzle_evidence() {
+        let tab = Tab { row: 0, x: 110, kill: true };
+        for (name, width, details) in [
+            ("Ghost", 61, &[(4,24),(7,17),(20,17),(31,13),(42,11),(55,12)][..]),
+            ("Frenzy", 25, &[(3,16),(11,11),(18,12),(11,18),(10,23),(9,26)][..]),
+            ("Bulldog", 77, &[(2,17),(18,24),(20,27),(34,19),(56,16),(73,14)][..]),
+        ] {
+            let mut rgb = vec![0; WIDTH * HEIGHT * 3];
+            for x in 220..220 + width { paint(&mut rgb, 8, x, 12); }
+            let mut votes = Votes::default();
+            for _ in 0..3 { votes.observe(&rgb, tab); }
+            assert_eq!(votes.result(), (None, None));
+            for &(dx, y) in details { paint(&mut rgb, 8, 220 + dx, y); }
+            for _ in 0..6 { votes.observe(&rgb, tab); }
+            assert_eq!(votes.result(), (Some(name), Some(false)));
         }
     }
 

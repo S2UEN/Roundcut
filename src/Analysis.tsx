@@ -1,5 +1,6 @@
 import {useLayoutEffect,useSyncExternalStore} from 'react'
 import * as store from './store'
+import {recoverQueue,remaining,type Pending} from './resume'
 import {reviewKey,sameFile,type Vod} from './watch'
 import {Channel, invoke} from '@tauri-apps/api/core'
 import {ScanLine} from 'lucide-react'
@@ -41,15 +42,37 @@ export function mergeDetections(marks:Mark[], hits:Detection[], dismissed:Point[
   return keep.sort((a,b)=>a.time-b.time)
 }
 
-export type Job={vod:Vod,id:string,progress:number,state:'waiting'|'running'|'stopping'|'saving'}
+export type Job={vod:Vod,id:string,progress:number,eta?:string,state:'waiting'|'running'|'stopping'|'saving'}
 type Failure={vod:Vod,message:string}
-type Snapshot={jobs:Job[],errors:Failure[],revision:number}
+type Snapshot={jobs:Job[],interrupted:Pending[],errors:Failure[],revision:number}
 type Applied={key:string,marks:Mark[],match?:Match}
 const completed=new Set<(event:Applied)=>void>()
 const changes=new Set<()=>void>()
-let snapshot:Snapshot={jobs:[],errors:[],revision:0}
+let snapshot:Snapshot={jobs:[],interrupted:[],errors:[],revision:0}
+const queueKey='roundcut:queue'
+let persisted=''
+export function loadQueue(){
+  const interrupted=recoverQueue(store.get(queueKey),v=>{
+    try{return JSON.parse(store.get('analysis:'+reviewKey(v))??'{}')?.jobId}catch{return undefined}
+  })
+  publish({interrupted})
+}
+export function discardQueue(){publish({interrupted:[]})}
+export function resumeQueue(files:Vod[]){
+  const ready=snapshot.interrupted.filter(({vod})=>files.some(f=>sameFile(f,vod)))
+  enqueue(ready.map(r=>r.vod))
+}
 function publish(patch:Partial<Snapshot>){
   snapshot={...snapshot,...patch}
+  // Persist membership only. Progress updates must never generate database writes.
+  if(patch.interrupted||patch.jobs){
+    const pending=[...snapshot.jobs.filter(j=>j.state!=='stopping'),...snapshot.interrupted]
+    const signature=pending.map(j=>j.id).join(',')
+    if(signature!==persisted){
+      store.set(queueKey,JSON.stringify(pending.map(({id,vod})=>({id,vod}))))
+      persisted=signature
+    }
+  }
   changes.forEach(f=>f())
 }
 const subscribe=(notify:()=>void)=>{changes.add(notify);return ()=>{changes.delete(notify)}}
@@ -68,7 +91,7 @@ export function enqueue(files:Vod[]){
     added.push({vod,id:crypto.randomUUID(),progress:0,state:'waiting'})
   }
   if(!added.length)return
-  publish({jobs:[...snapshot.jobs,...added],errors:snapshot.errors.filter(e=>!paths.has(e.vod.path))})
+  publish({jobs:[...snapshot.jobs,...added],interrupted:snapshot.interrupted.filter(j=>!paths.has(j.vod.path)),errors:snapshot.errors.filter(e=>!paths.has(e.vod.path))})
   void drain()
 }
 
@@ -97,7 +120,7 @@ export function cancelAll(){
   if(active)void cancel(active)
 }
 
-function commit(vod:Vod,report:Report|Detection[]){
+function commit(vod:Vod,jobId:string,report:Report|Detection[]){
   const key=reviewKey(vod)
   // Read at completion so edits made while this file was queued are kept.
   const existing=JSON.parse(store.get(key)??'[]')
@@ -105,7 +128,8 @@ function commit(vod:Vod,report:Report|Detection[]){
   const {hits,match}=splitReport(report)
   const dismissed=metadata.dismissed??[]
   const marks=mergeDetections(existing,hits,dismissed)
-  const saved=store.saveReview(key,JSON.stringify(marks),JSON.stringify({...metadata,complete:true,match,dismissed}))
+  const duration=Array.isArray(report)?metadata.duration:report.duration
+  const saved=store.saveReview(key,JSON.stringify(marks),JSON.stringify({...metadata,modeOverride:match?.rounds.length?metadata.modeOverride:undefined,jobId,duration,size:vod.size,complete:true,match,dismissed}))
   completed.forEach(f=>f({key,marks,match}))
   return saved
 }
@@ -121,17 +145,18 @@ async function drain(){
       const job=snapshot.jobs[0],{vod,id}=job
       replace(job,{state:'running'})
       try{
+        const started=performance.now()
         const onProgress=new Channel<number>(value=>{
           const active=snapshot.jobs[0]
           if(active?.id===id&&active.state==='running'&&Number.isFinite(value)&&value>active.progress)
-            replace(active,{progress:Math.min(100,value)})
+            replace(active,{progress:Math.min(100,value),eta:remaining(value,performance.now()-started)})
         })
         const report=await invoke<Report|Detection[]>('analyze_vod',{
           path:vod.path,expectedModified:vod.modified,expectedSize:vod.size,gpu:store.get('roundcut:gpu')!=='off',jobId:id,onProgress
         })
         if(snapshot.jobs[0]?.state!=='stopping'){
           replace(job,{state:'saving',progress:100})
-          await commit(vod,report)
+          await commit(vod,id,report)
           publish({revision:snapshot.revision+1})
         }
       }catch(error){
@@ -171,6 +196,7 @@ export function Analysis({vod,mode,complete,marks,apply}:Props){
       <ScanLine/>{complete?'Analyze again':'Analyze'}
     </button></>:<>
       <div><b>{job.state==='stopping'?'Stopping…':job.state==='saving'?'Saving…':job.state==='waiting'?'Queued · '+(jobs.indexOf(job)+1):'Analyzing · '+job.progress+'%'}</b>
+        {job.state==='running'&&job.eta&&<small>{job.eta}</small>}
         <progress aria-label="Analysis progress" value={job.progress} max={100}/>
       </div>
       <button disabled={job.state==='stopping'||job.state==='saving'} onClick={()=>cancel(job)}>Cancel</button>

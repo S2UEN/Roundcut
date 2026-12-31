@@ -215,6 +215,27 @@ impl RoundDetector {
                 i += 1;
             }
         }
+        // Looking into a bright sky around barrier drop can thicken both
+        // score digits for the entire template window. Only retry an
+        // isolated unreadable anchor when the score in the preceding buy
+        // phase explains BOTH adjacent points. Never infer a winner from
+        // a single ambiguous digit or alter an already valid transition.
+        for k in 1..anchors.len().saturating_sub(1) {
+            let (Some(prev), Some(next)) = (anchors[k-1].1, anchors[k+1].1) else { continue };
+            if anchors[k].1.is_some_and(|ref current|
+                winner(&prev, current).is_some() || winner(current, &next).is_some()
+            ) {
+                continue;
+            }
+            let time = frames[anchors[k].0].t;
+            let begin = frames.partition_point(|s| s.t < time - 26.);
+            let end = frames.partition_point(|s| s.t < time - 16.);
+            if let Some(buy) = consensus(&frames[begin..end]) {
+                if winner(&prev, &buy).is_some() && winner(&buy, &next).is_some() {
+                    anchors[k].1 = Some(buy);
+                }
+            }
+        }
         let mut rounds: Vec<Round> = Vec::new();
         for (k, (index, template)) in anchors.iter().enumerate() {
             let Some(before) = template else { continue };

@@ -1,12 +1,21 @@
 import {ListVideo,X} from 'lucide-react'
-import {cancel,cancelAll,clearErrors,useQueue} from './Analysis'
+import {sameFile,type Vod} from './watch'
+import {cancel,cancelAll,clearErrors,useQueue,discardQueue,resumeQueue} from './Analysis'
 import './queue.css'
 
-export function QueuePanel(){
- const {jobs,errors}=useQueue()
+export function QueuePanel({files,disabled}:{files:Vod[],disabled:boolean}){
+ const {jobs,errors,interrupted}=useQueue()
+ const ready=interrupted.filter(j=>files.some(f=>sameFile(f,j.vod))).length
  const current=jobs[0]
- if(!current&&!errors.length)return null
+ if(!current&&!errors.length&&!interrupted.length)return null
  return <div className="queue-panel">
+  {interrupted.length>0&&<div className="queue-header">
+   <span><strong>Interrupted scans · {interrupted.length}</strong><br/><small>
+    {ready<interrupted.length?'Some files changed or are offline. Select their original folder or discard pending scans.':'Incomplete recordings restart from the beginning.'}
+   </small></span>
+   <button disabled={!ready||disabled} onClick={()=>resumeQueue(files)}>Resume ({ready})</button>
+   <button onClick={discardQueue}>Discard</button>
+  </div>}
   {current&&<>
    <div className="queue-header">
     <ListVideo size={18}/>
@@ -16,7 +25,7 @@ export function QueuePanel(){
     <button disabled={current.state==='saving'||current.state==='stopping'} onClick={()=>cancel(current)}>Cancel</button>
    </div>
    <div className="queue-caption">
-    <small>{jobs.length-1} waiting · Keep Roundcut open. You can review other recordings.</small>
+    <small>{jobs.length-1} waiting · {current.state==='running'&&current.eta?current.eta+' for this recording':'You can review other recordings.'}</small>
     {jobs.length>1&&<button onClick={cancelAll}>Cancel all</button>}
    </div>
    {jobs.length>1&&<details><summary>Waiting list</summary>

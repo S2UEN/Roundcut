@@ -2,6 +2,9 @@ import * as store from './store'
 import {useEffect,useRef,useState} from 'react'
 import {Channel,invoke} from '@tauri-apps/api/core'
 import {CheckCircle2,Download,ExternalLink,FolderOpen,ScanLine,X} from 'lucide-react'
+import {Relink} from './Relink'
+import type {Vod} from './watch'
+import {Recovery} from './Recovery'
 import {Updates} from './Updates'
 import './setup.css'
 
@@ -9,12 +12,12 @@ export type ToolsStatus={directory:string|null,source:'bundled'|'managed'|'selec
 export const exportPath=(folder:string)=>folder.replace(/[\\/]+$/,'')+'\\Roundcut Exports'
 
 type Props={
-  folder:string, count:number, error:string, tools:ToolsStatus|null, toolError:string,
+  files:Vod[], folder:string, count:number, error:string, tools:ToolsStatus|null, toolError:string,
   refresh:()=>Promise<void>, setTools:(tools:ToolsStatus)=>void, close:()=>void,
   reviewing:boolean
 }
 
-export function Setup({folder,count,error,tools,toolError,refresh,setTools,close,reviewing}:Props){
+export function Setup({files,folder,count,error,tools,toolError,refresh,setTools,close,reviewing}:Props){
  const [gpu,enableGPU]=useState(()=>store.get('roundcut:gpu')!=='off')
  const ref=useRef<HTMLDialogElement>(null)
  const [busy,working]=useState(false),[message,report]=useState('')
@@ -86,13 +89,15 @@ export function Setup({folder,count,error,tools,toolError,refresh,setTools,close
    </div>
    <small>For manual setup, extract the Essentials ZIP and choose its bin folder containing ffmpeg.exe and ffprobe.exe. Manual download opens gyan.dev in your browser.</small>
   </div>
-  {message&&<p role="alert">{message}</p>}
   <div className="setup-block">
    <label className="gpu-pref"><input type="checkbox" checked={gpu} onChange={e=>{
     enableGPU(e.target.checked);store.set('roundcut:gpu',e.target.checked?'auto':'off')
    }}/>Use hardware decoding when available</label>
    <small>Applies to the next scan. Turn off to use the CPU while the GPU is busy.</small>
   </div>
+  {!reviewing&&<Relink files={files} busy={busy} run={run}/>}
+  <Recovery busy={busy} run={run} reviewing={reviewing}/>
+  {message&&<p role="alert">{message}</p>}
   <Updates disabled={busy}/>
   <div className="row"><small>{busy?'Working…':'Changes are saved on this PC.'}</small><div className="grow"/><button className="primary" disabled={busy} onClick={close}>Done</button></div>
  </dialog>

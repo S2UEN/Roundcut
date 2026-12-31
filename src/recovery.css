@@ -1,0 +1,9 @@
+.rc-recovery-start{margin:3vh auto;overflow-wrap:anywhere}
+.setup-dialog .rc-recovery .rc-backup-toggle{width:100%;justify-content:flex-start;background:transparent;padding:2px 0;gap:9px;font-size:14px;font-weight:600}
+.rc-backup-toggle span{margin-left:auto;font-size:12px}
+.rc-backup-toggle span,.rc-backup-toggle svg{color:var(--ice)}
+.rc-recovery select{display:block;width:100%;margin:10px 0;font-size:13px}
+.rc-recovery small{display:block;margin-top:9px}
+.rc-recovery .rc-confirm{border-left:2px solid var(--ice);padding:3px 10px}
+.rc-recovery p[role=status]{color:var(--mint)}
+.rc-confirm .setup-actions button:last-child{background:var(--ice);color:var(--ink)}

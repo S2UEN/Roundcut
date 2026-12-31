@@ -35,10 +35,9 @@ fn yellow(frame: &[u8], x: usize, y: usize) -> bool {
 }
 
 // Phoenix's Run It Back return carries the same yellow tab as a kill.
-// Look for its white ring and flame on a red disc at the victim boundary.
+// The victim's disc is red for an enemy and green for the local player.
 // The icon slides horizontally with the width of the victim's name.
 fn phoenix_return(frame: &[u8], tab: Tab) -> bool {
-    if !tab.kill { return false; }
     let y = 26 + tab.row * 39;
     let pixel = |x: usize, y: usize| {
         let i = 3 * (y * WIDTH + x);
@@ -48,16 +47,21 @@ fn phoenix_return(frame: &[u8], tab: Tab) -> bool {
         let (r, g, b) = pixel(x, y);
         r.min(g).min(b) >= 190
     };
-    let red = |x, y| {
+    let disc = |x, y| {
         let (r, g, b) = pixel(x, y);
-        r > 165 && r.saturating_sub(g.max(b)) > 60
+        if tab.kill {
+            r > 165 && r.saturating_sub(g.max(b)) > 60
+        } else {
+            g > 130 && g.saturating_sub(r) > 35 && b > r
+        }
     };
-    (tab.x + 90..470).any(|x| {
+    let start = if tab.kill { tab.x + 90 } else { 130 };
+    (start..470).any(|x| {
         white(x, y - 19) && white(x, y + 20) &&
         white(x - 19, y) && white(x + 19, y) &&
         white(x - 14, y - 13) && white(x + 14, y - 13) &&
         white(x - 14, y + 14) && white(x + 14, y + 14) &&
-        red(x - 7, y - 8) && red(x, y - 8) && red(x + 7, y - 8) &&
+        disc(x - 7, y - 8) && disc(x, y - 8) && disc(x + 7, y - 8) &&
         white(x - 8, y + 2) && white(x + 8, y + 2) && white(x, y + 3)
     })
 }
@@ -70,7 +74,24 @@ fn find_tab(frame: &[u8], row: usize, kill: bool) -> Option<Tab> {
     for x in range {
         // Mirror the mask for the victim's side of the feed.
         let on = |dx: isize, dy| yellow(frame, (x as isize + if kill { dx } else { -dx }) as usize, top + dy);
-        if !on(6, 16) || !on(6, 8) || !on(6, 24) {
+        if !on(6, 16) || !on(6, 8) {
+            continue;
+        }
+        // Some agent portraits overlap the bottom of the yellow tab.
+        // In that case require a narrow uninterrupted rim around the
+        // portrait, the arrow tip and a clear outer edge. A bright shirt
+        // or flat yellow panel alone cannot satisfy this silhouette.
+        if !on(6, 24) {
+            if on(-3, 16) && on(-3, 17) && on(10, 14)
+                && [3, 8, 23, 26, 29, 31].iter()
+                    .filter(|&&y| (on(0,y) || on(1,y)) && !on(-3,y)).count() >= 5
+                && [3, 7, 11, 15, 19, 23, 27].iter()
+                    .filter(|&&dx| (on(dx, 0)||on(dx,1)) && (on(dx, 32)||on(dx,33))).count() >= 4
+                && best < 28
+            {
+                best = 28;
+                found = Some(Tab { row, x, kill });
+            }
             continue;
         }
         let mut score = 0;
@@ -143,6 +164,7 @@ impl Detector {
     pub fn finish_detailed(self) -> Vec<(f64, bool, Option<&'static str>, Option<bool>)> {
         let mut events = Vec::new();
         let mut previous_death: Option<Track> = None;
+        let mut recent_kills: Vec<Track> = Vec::new();
         for track in self.tracks.into_iter().filter(|tr| tr.hits >= 3 && tr.returns * 2 < tr.hits) {
             if !track.tab.kill {
                 // A long flash can hide the entire feed and split one death
@@ -158,7 +180,19 @@ impl Detector {
                 previous_death = Some(track);
             } else {
                 let (weapon, headshot) = track.details.result();
+                // Flash recovery can redraw an old row beside a new kill.
+                // Width, weapon and shot type must agree. Never merge
+                // overlapping rows or independent full-lifetime kills.
+                recent_kills.retain(|old| track.first - old.first <= 5.0);
+                if weapon.is_some() && recent_kills.iter().any(|old| {
+                    old.last < track.first && old.tab.row >= track.tab.row &&
+                    old.tab.x.abs_diff(track.tab.x) <= 1 && track.last - old.first <= 5.0 &&
+                    old.details.result() == (weapon, headshot)
+                }) {
+                    continue;
+                }
                 events.push((track.first, true, weapon, headshot));
+                recent_kills.push(track);
             }
         }
         events
@@ -182,6 +216,22 @@ mod tests {
             }
         }
         rgb
+    }
+
+    #[test]
+    fn local_phoenix_return_is_not_a_death() {
+        let mut rgb = frame(&[(0, 519, false)]);
+        let mut detector = Detector::new();
+        for y in 6..=46usize {
+            for x in 360..=400usize {
+                let d = x.abs_diff(380).pow(2) + y.abs_diff(26).pow(2);
+                let p = 3 * (y * WIDTH + x);
+                let white = d >= 18 * 18 || (28..=29).contains(&y);
+                rgb[p..p + 3].copy_from_slice(if white { &[255; 3] } else { &[80, 180, 150] });
+            }
+        }
+        for i in 0..5 { detector.push(i as f64 / 5., &rgb); }
+        assert!(detector.finish().is_empty());
     }
 
     #[test]

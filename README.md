@@ -1,8 +1,14 @@
-# Roundcut • Windows preview 0.5.0-alpha.5
+# Roundcut • Windows preview 0.5.0-alpha.6
 
 ![Recording library](library.png)
 
 Run the Windows x64 setup executable for a per-user installation with a Start menu shortcut and optional desktop shortcut. Close Roundcut before installing an upgrade. For a portable copy, extract the entire ZIP and launch Roundcut.exe with WebView2Loader.dll beside it. The app uses the installed WebView2 runtime. It runs on demand, with no startup service, Riot account, or game connection.
+
+## Reviewing recordings in Alpha 6
+
+Right-click a recording to open, analyze or rename it. Renaming changes the searchable name in Roundcut and leaves the MP4 filename alone. Analyzed cards show the match mode, kills, deaths and suggested picks when available. Roundcut remembers the library layout, sort order and playback volume.
+
+Use the mode selector in **Rounds** to correct a match label or choose **Unrated** manually. Return to the automatic option to use the detector again. Select **Analyze again** to apply the new weapon, Phoenix return and round detection to older scans. Review uncertain labels before exporting.
 
 ## First run
 
@@ -16,7 +22,7 @@ Switching libraries leaves recordings and highlights in place. Highlights from a
 ## Analyze recordings in the background
 
 - **Analyze** on a recording card adds it to the queue. **Analyze new** queues unscanned recordings in the current view, respecting search, Favorites and sorting. Select **Analyzed** on a card to scan it again. A scan started in the player continues when you return to the library.
-- The queue runs one recording at a time. Open **Waiting list** to remove an item. **Cancel** stops the active job and **Cancel all** also clears waiting jobs. Completed scans are saved locally. Closing Roundcut ends the queue. Switching folders cancels pending work from the previous folder.
+- The queue runs one recording at a time. Open **Waiting list** to remove an item. **Cancel** stops the active job and **Cancel all** also clears waiting jobs. Completed scans are saved locally. After an interruption, choose whether to resume the remaining queue or discard it. The interrupted recording starts over. Switching folders cancels pending work from the previous folder.
 - Roundcut checks your selected folder about every 12 seconds while open. New and changing MP4s appear after two matching checks. Automatic discovery does not start scans. Close the recording in OBS before analysis. If a file changes while queued, refresh and retry. **Refresh** lists files immediately.
 - **Setup → Use hardware decoding when available** enables D3D11 video decoding for supported 8-bit H.264 recordings. If hardware decoding fails, Roundcut retries with the CPU. Disable this option to force CPU decoding on the next scan. Scan times depend on the driver, GPU load and recording. Analysis runs at below-normal priority.
 - **Setup → Check for updates** contacts GitHub only when clicked. It includes preview releases. **Releases** opens the official download page. Roundcut does not download or apply program updates automatically.
@@ -42,7 +48,7 @@ The score ranks moments within the recording. A kill earns 18 points, then 15 fo
 ## Check detection details
 
 - A dot on a kill marker indicates a headshot. Hover for details or select **Markers → Headshots**. **HS** means headshot.
-- The detector recognizes eight kill-feed icons in this preview, including Vandal, Phantom, Guardian, Operator, Sheriff, Bandit, Headhunter and Tour de Force. Unclear readings can stay unknown. Other weapons can be marked manually. Choose a kill in **Markers** to correct its weapon or headshot status. A correction makes it a manual marker and updates the suggested clips. Previously saved highlights keep their original details.
+- The detector recognizes eleven kill-feed icons in this preview, including Vandal, Phantom, Guardian, Operator, Sheriff, Bandit, Headhunter, Tour de Force, Ghost, Frenzy and Bulldog. Unclear readings can stay unknown. Other weapons can be marked manually. Choose a kill in **Markers** to correct its weapon or headshot status. A correction makes it a manual marker and updates the suggested clips. Previously saved highlights keep their original details.
 - **1v2 Clutch?** means the HUD indicated two opponents when the player became the last teammate alive. Opponent estimates range from one to five. An uncertain count is omitted. These suggestions and the weapon labels were calibrated on a small sample of 1080p recordings.
 - CSV includes Weapon and Headshot columns when details are available. Empty values mean unknown.
 
@@ -70,7 +76,13 @@ Use F for fullscreen, T for theater mode, M for mute and Escape to leave a viewi
 3. Choose **Save clip**, add a name, rating, weapon, type, collection, tags or notes, then **Save highlight**. No video is duplicated. From **Highlights**, reopen a clip to loop and revise it. Changing its boundaries resets the exported and published indicators. Removing a highlight leaves the source and all rendered files in place.
 4. Filter across recordings, select clips in playback order, and choose an export format. Precise MP4 re-encodes H.264 and AAC. Fast MP4 copies the streams and may include extra frames near keyframes. Both use the first video and first audio track and save separate files to the Roundcut Exports subfolder. MP4 batches run sequentially with a limit of 128 clips or four hours. Resolve XML creates one timeline that references the original recordings. Published is a manual tracking checkbox.
 
-The desktop app stores markers, playback positions, analysis, settings and highlights in %LOCALAPPDATA%\local.roundcut.desktop\roundcut.sqlite. It imports earlier WebView2 data without overwriting existing SQLite rows and leaves the old data intact. Moving, renaming or modifying recordings can break links because each recording is identified by path and modification time. Export a CSV for a readable marker copy. CSV import is unavailable.
+The desktop app stores markers, playback positions, analysis, settings and highlights in %LOCALAPPDATA%\local.roundcut.desktop\roundcut.sqlite. It imports earlier WebView2 data without overwriting existing SQLite rows and leaves the old data intact. Export a CSV for a readable marker copy. CSV import is unavailable.
+
+### Recovery
+
+- Open **Setup** from the library for **Back up now** and **Restore backup**. Roundcut keeps seven automatic daily snapshots under %LOCALAPPDATA%\local.roundcut.desktop\backups, plus manual backups and recent safety copies. Backups contain review data and settings only. Keep your original videos and exports separately.
+- After moving or renaming a file, select its new folder and use **Setup → Reconnect offline recordings**. Choose the old entry, preview the matching MP4 and confirm it is the same recording. Reconnecting transfers saved review data and reloads the library.
+- Restoring replaces the current review data. Finish any scans first. Roundcut saves a safety copy before restoring a readable database. Local error logs record the time and type of failure.
 
 ## Detection and corrections
 

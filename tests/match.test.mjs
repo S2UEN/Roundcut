@@ -10,6 +10,14 @@ const rounds=[
 ]
 const match={mode:'Swiftplay',rounds,solo:[80,170],start:4,end:245}
 
+test('the solo confirmation must finish before death and round end',()=>{
+ const clutch=(t,marks=[])=>summarize({...match,solo:[t]},marks).rounds[0].clutch
+ assert.equal(clutch(63.8,[death(64.4)]),false)
+ assert.equal(clutch(63.8,[death(64.6)]),true)
+ assert.equal(clutch(118.4),false)
+ assert.equal(clutch(118.2),true)
+})
+
 test('match boundaries use first buy, live rounds and the deciding score transition',()=>{
  const {hits}=splitReport({...match,events:[kill(50),death(187)]})
  assert.deepEqual(hits.map(h=>[h.kind,h.time]),[

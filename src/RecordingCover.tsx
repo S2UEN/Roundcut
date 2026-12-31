@@ -3,11 +3,11 @@ import {convertFileSrc} from '@tauri-apps/api/core'
 import {Film} from 'lucide-react'
 
 // Keep stills in memory only. Never retain the source videos or create sidecar files.
-const cache=new Map<string,string>()
+const cache=new Map<string,{image:string,duration:number}>()
 const limit=96
 let tail=Promise.resolve()
 
-function snapshot(path:string,signal:AbortSignal):Promise<string|undefined>{
+function snapshot(path:string,signal:AbortSignal,onDuration:(seconds:number)=>void):Promise<string|undefined>{
   return new Promise(resolve=>{
     const video=document.createElement('video')
     const timer=window.setTimeout(()=>finish(),9000)
@@ -30,7 +30,9 @@ function snapshot(path:string,signal:AbortSignal):Promise<string|undefined>{
     video.onerror=cancel
     let attempt=0
     video.onloadedmetadata=()=>{
-      if(!video.videoWidth||!Number.isFinite(video.duration)||video.duration<=0)return finish()
+      if(!Number.isFinite(video.duration)||video.duration<=0)return finish()
+      onDuration(video.duration)
+      if(!video.videoWidth)return finish()
       video.currentTime=video.duration*.35
     }
     video.onseeked=()=>{
@@ -57,7 +59,7 @@ function snapshot(path:string,signal:AbortSignal):Promise<string|undefined>{
   })
 }
 
-export function RecordingCover({path,modified,size}:{path:string,modified:number,size:number}){
+export function RecordingCover({path,modified,size,onDuration}:{path:string,modified:number,size:number,onDuration:(seconds:number)=>void}){
   const id=JSON.stringify([path,modified,size])
   const host=useRef<HTMLDivElement>(null)
   const [frame,setFrame]=useState<string>()
@@ -74,10 +76,16 @@ export function RecordingCover({path,modified,size}:{path:string,modified:number
       // Serial work prevents a grid of simultaneous decoders on first open.
       tail=tail.then(async()=>{
         if(signal.aborted)return
-        const image=cache.get(id)??await snapshot(path,signal)
+        const cached=cache.get(id)
+        let duration=cached?.duration??0
+        if(cached)onDuration(duration)
+        const image=cached?.image??await snapshot(path,signal,seconds=>{
+          duration=seconds
+          if(!signal.aborted)onDuration(seconds)
+        })
         if(signal.aborted||!image)return
         cache.delete(id)
-        cache.set(id,image)
+        cache.set(id,{image,duration})
         if(cache.size>limit)cache.delete(cache.keys().next().value!)
         setFrame(image)
       }).catch(()=>{})
@@ -98,7 +106,7 @@ export function RecordingCover({path,modified,size}:{path:string,modified:number
       document.removeEventListener('visibilitychange',sync)
       stop()
     }
-  },[id,path])
+  },[id,path,onDuration])
   return <div ref={host} className="rc-film" aria-hidden="true">
     {frame?<img src={frame} alt="" draggable={false}/>:<Film size={22}/>}
   </div>

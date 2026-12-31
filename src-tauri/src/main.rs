@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod updates;
+mod recovery;
+mod relink;
 mod storage;
 mod library;
 mod tools;
@@ -164,8 +166,10 @@ async fn player_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Resul
 }
 
 fn main() {
+    recovery::install_panic_log();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![updates::check_updates, updates::open_releases, player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
+        .invoke_handler(tauri::generate_handler![relink::relink_vod, recovery::list_backups, recovery::create_backup, recovery::restore_backup, recovery::log_fault,
+            updates::check_updates, updates::open_releases, player_fullscreen, list_vods, save_export, analysis::analyze_vod, analysis::cancel_analysis,
             library::library_path, library::choose_library, open_ffmpeg_download, tools::install_ffmpeg, tools::tools_status, tools::use_tools, tools::choose_tools,
             storage::load_state, storage::save_state, storage::save_review_state, storage::migrate_state, storage::all_state, export::export_clips])
         .run(tauri::generate_context!())

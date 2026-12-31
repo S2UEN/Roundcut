@@ -39,7 +39,7 @@ function useRows(rounds:Round[],marks:Mark[]){
   },[rounds,marks])
 }
 
-export function Rounds({rounds,marks,time,jump,mode}:Props){
+export function Rounds({rounds,marks,time,jump,mode,changeMode,detected,override}:Props & {changeMode:(value:string)=>void,detected?:string,override?:string}){
   const rows=useRows(rounds,marks)
   const current=rows.find(row=>time>=row.round.start&&time<row.until)
   const final=rows.at(-1)
@@ -53,7 +53,10 @@ export function Rounds({rounds,marks,time,jump,mode}:Props){
   },[current?.round.number])
   return <>
     {final&&<div className="round-summary">
-      <strong>{mode}</strong><b>{final.score}</b><small>· {rounds.length} rounds</small>
+      <select aria-label="Match mode" title={'Detected mode · '+(detected??mode)} value={override??''} onChange={e=>changeMode(e.target.value)}>
+       <option value="">{detected??mode} (auto)</option>
+       {['Swiftplay','Competitive','Unrated','Standard'].map(v=><option key={v}>{v}</option>)}
+      </select><b>{final.score}</b><small>· {rounds.length} rounds</small>
     </div>}
     <div ref={list} className="list round-list" aria-label="Round results">
       {!final&&<p>No rounds detected. Analyze a recording with the full scoreboard visible at the top of the screen.</p>}
