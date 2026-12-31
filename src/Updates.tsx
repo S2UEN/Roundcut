@@ -32,7 +32,7 @@ export function Updates({disabled}:{disabled:boolean}){
   <small role="status" className={result?.available?'update-available':''}>
    {error?<span role="alert">{error}</span>:checking?'Checking GitHub releases…':result?
     (result.available?'New '+(result.prerelease?'preview':'version')+' v'+result.latest+' available. Open Releases to download.':'No newer release found. Latest on GitHub is v'+result.latest+'.'):
-    'Checks GitHub for stable and preview releases only when you ask.'}
+    'Checks GitHub for stable releases only when you ask.'}
   </small>
  </div>
 }

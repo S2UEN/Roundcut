@@ -85,6 +85,8 @@ try{
    const source=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}))
    const callbacks=new Map()
    // Session storage survives reload, independently of legacy WebView state.
+   // Reset after the previous player's final save on pagehide.
+   if(sessionStorage.getItem('reset-on-load'))sessionStorage.clear()
    const rows=JSON.parse(sessionStorage.getItem('mock-db')||'{}')
    function commit(){sessionStorage.setItem('mock-db',JSON.stringify(rows))}
    const library=()=>sessionStorage.getItem('library')??original
@@ -124,7 +126,7 @@ try{
        if(cmd==='check_updates'){
          window.checked=(window.checked||0)+1
          if(window.checked===1)throw Error('Offline')
-         return {current:'0.5.0-alpha.6',latest:'0.5.0-alpha.7',available:true,prerelease:true}
+         return {current:'0.5.0',latest:'0.5.1',available:true,prerelease:false}
        }
        if(cmd==='library_path')return library()
        if(cmd==='choose_library'){
@@ -639,7 +641,7 @@ try{
  }
  // A fresh mock database exercises queued work without real exports or user state.
  await p.clock.install()
- await p.evaluate(()=>sessionStorage.clear())
+ await p.evaluate(()=>sessionStorage.setItem('reset-on-load','1'))
  await p.reload()
  await p.getByTitle('Alpha.mp4').waitFor()
  await p.getByRole('button',{name:'Setup',exact:true}).click()
@@ -648,7 +650,7 @@ try{
  await checkButton.click()
  await setup.getByText(/Offline/).waitFor()
  await checkButton.click()
- await setup.getByText(/New preview v0.5.0-alpha.7/).waitFor()
+ await setup.getByText(/New version v0.5.1/).waitFor()
  await setup.getByRole('button',{name:/Backups and recovery/}).click()
  await setup.getByRole('button',{name:'Back up now'}).click()
  await setup.getByText(/Manual backup saved/).waitFor()

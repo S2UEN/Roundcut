@@ -31,6 +31,9 @@ fn inspect(bytes: &[u8], installed: &str) -> Result<Update, String> {
         .filter_map(|r| {
             let tag = r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name);
             let version = Version::parse(tag).ok()?;
+            if current.pre.is_empty() && (r.prerelease || !version.pre.is_empty()) {
+                return None;
+            }
             Some((version, r.prerelease))
         })
         .max_by(|a, b| a.0.cmp_precedence(&b.0))
@@ -115,7 +118,7 @@ mod tests {
         let result = inspect(data, "0.5.0-alpha.9").unwrap();
         assert_eq!(result.latest, "0.5.0-alpha.10");
         assert!(result.available && result.prerelease);
-        assert!(!inspect(data, "0.5.0").unwrap().available);
+        assert!(inspect(data, "0.5.0").is_err());
         assert!(!inspect(data, "0.5.0-alpha.10").unwrap().available);
     }
 
@@ -128,6 +131,18 @@ mod tests {
         let result = inspect(data, "0.5.0-beta.5").unwrap();
         assert!(result.available && !result.prerelease);
         assert!(!inspect(data, "0.5.0").unwrap().available);
+    }
+
+    #[test]
+    fn stable_ignores_future_previews_and_accepts_patches() {
+        let data = br#"[
+            {"tag_name":"v0.6.0-alpha.1","draft":false,"prerelease":false},
+            {"tag_name":"v0.6.0","draft":false,"prerelease":true},
+            {"tag_name":"v0.5.1","draft":false,"prerelease":false}
+        ]"#;
+        let result = inspect(data, "0.5.0").unwrap();
+        assert_eq!(result.latest, "0.5.1");
+        assert!(result.available && !result.prerelease);
     }
 
     #[test]
